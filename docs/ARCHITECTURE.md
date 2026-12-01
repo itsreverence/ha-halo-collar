@@ -13,7 +13,7 @@ Home Assistant config entry (email, tokens, expiry, OAuth client settings; no pa
      -> serialize access-token refresh within each client
      -> synchronously submit validated token rotations to the config entry before continuing
      -> required GET /pet/my, /collar/my, /subscription/my
-     -> optional GET /system/server-date-time, then /walk/my?page=1&pageSize=30
+     -> optional GET /walk/my?page=1&pageSize=30, then /system/server-date-time
      -> 30s request timeout; GET retries selected transient statuses and request failures
   -> DataUpdateCoordinator polls every 300 seconds (60-3600s via options flow)
      -> raises ConfigEntryAuthFailed to trigger reauth when credentials fail
@@ -139,15 +139,17 @@ Do not add other correction types, fence geometry writes, other collar wake/cont
 Each GET retry loop allows two retries after the first attempt, with 1- and 3-second backoffs. It retries HTTP 429, 500, 502, 503, and 504, timeouts, `aiohttp.ClientError`, and invalid JSON (`ValueError`). Optional-read budgets can end the loop earlier. Raised and logged errors retain status and operation context but omit provider response bodies and resource-bearing write paths so account data and pet/collar IDs are not echoed into Home Assistant logs.
 
 Required pets, collars, and subscription responses are fetched and validated before
-optional reads. Server time is diagnostic-only and has a five-second total budget,
-including token refresh, GET retries, and response-body reads. A timeout or any
-non-authentication `HaloApiError`, including permanent HTTP errors and malformed
-JSON, leaves `server_time` as `None` and allows walk enrichment to continue. Successful
-strings are retained; other successful payload types also become `None`.
-Authentication failures, external cancellation, and unexpected programming errors
-propagate. Cancellation during a response-body read releases the response.
-Walk history retains its separate five-second optional budget. Downloading
-diagnostics reads the cached coordinator snapshot and makes no network request.
+optional reads. Walk history is read before server time, so a slow walk-history read
+does not shorten a Recall command's lifetime, which is measured from the start of the
+server-time request. Server time has a five-second total budget, including token
+refresh, GET retries, and response-body reads. A timeout or any non-authentication
+`HaloApiError`, including permanent HTTP errors and malformed JSON, leaves
+`server_time` as `None` and keeps the walk history already read. Successful strings
+are retained; other successful payload types also become `None`. Authentication
+failures, external cancellation, and unexpected programming errors propagate.
+Cancellation during a response-body read releases the response. Walk history has its
+own five-second optional budget. Downloading diagnostics reads the cached
+coordinator snapshot and makes no network request.
 
 Coordinator failures mark telemetry and controls unavailable until a successful
 refresh. The provider boundary rejects pet/collar lists with missing, non-string,

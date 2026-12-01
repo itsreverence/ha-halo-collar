@@ -356,16 +356,6 @@ class HaloApiClient:
         pets = [_normalize_pet(pet) for pet in pets]
         collars = [_normalize_collar(collar) for collar in collars]
 
-        server_time = None
-        server_time_requested_at = monotonic()
-        try:
-            async with asyncio.timeout(OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS):
-                server_time = await self.async_get("/system/server-date-time")
-        except HaloAuthError:
-            raise
-        except (TimeoutError, HaloApiError):
-            _LOGGER.warning("Halo server time was unavailable; continuing without server time")
-
         walks: list[dict[str, Any]] = []
         walk_history_status = "ok"
         try:
@@ -387,6 +377,16 @@ class HaloApiClient:
                 ]
             else:
                 walk_history_status = "unexpected_response"
+
+        server_time = None
+        server_time_requested_at = monotonic()
+        try:
+            async with asyncio.timeout(OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS):
+                server_time = await self.async_get("/system/server-date-time")
+        except HaloAuthError:
+            raise
+        except (TimeoutError, HaloApiError):
+            _LOGGER.warning("Halo server time was unavailable; continuing without server time")
         has_server_time = isinstance(server_time, str)
         return HaloState(
             pets=pets,

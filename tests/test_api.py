@@ -1529,7 +1529,6 @@ async def test_fetch_state_stores_only_walk_results_after_core_state_validation(
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             FakeResponse(
                 200,
                 {
@@ -1570,6 +1569,7 @@ async def test_fetch_state_stores_only_walk_results_after_core_state_validation(
                     "page": 1,
                 },
             ),
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     client = _new_client(session)
@@ -1593,7 +1593,7 @@ async def test_fetch_state_stores_only_walk_results_after_core_state_validation(
         }
     ]
     json.dumps(state.walks, allow_nan=False)
-    assert [url for url, _headers in session.gets][-1] == (
+    assert [url for url, _headers in session.gets][3] == (
         "https://api.example/walk/my?page=1&pageSize=30"
     )
     serialized_walks = str(state.walks).lower()
@@ -1640,8 +1640,8 @@ async def test_fetch_state_preserves_activity_without_extra_requests():
             FakeResponse(200, [{"id": "pet-1", "telemetry": {"activityType": 1}}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             FakeResponse(200, {"results": [{"pets": [{"id": "pet-1", "feedbacksCount": 2}]}]}),
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     state = await _new_client(session).async_fetch_state()
@@ -1653,8 +1653,8 @@ async def test_fetch_state_preserves_activity_without_extra_requests():
             "/pet/my",
             "/collar/my",
             "/subscription/my",
-            "/system/server-date-time",
             "/walk/my?page=1&pageSize=30",
+            "/system/server-date-time",
         )
     ]
     assert session.puts == []
@@ -1678,8 +1678,8 @@ async def test_fetch_state_keeps_only_first_thirty_raw_walk_results():
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             FakeResponse(200, {"results": [*first_thirty_results, beyond_boundary]}),
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     client = _new_client(session)
@@ -1726,8 +1726,8 @@ async def test_malformed_walk_history_payload_preserves_core_state(
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {"accessLevel": "basic"}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             FakeResponse(200, walk_payload),
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     client = _new_client(session)
@@ -1749,8 +1749,10 @@ async def test_walk_history_transient_failure_does_not_hide_core_state(caplog):
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             FakeResponse(503, {"unavailable": True}),
+            FakeResponse(503, {"unavailable": True}),
+            FakeResponse(503, {"unavailable": True}),
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     client = _new_client(session)
@@ -1775,8 +1777,8 @@ async def test_walk_history_total_budget_preserves_core_state_and_releases_respo
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {"accessLevel": "basic"}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             stalled_response,
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     client = _new_client(session)
@@ -1798,8 +1800,9 @@ async def test_walk_history_auth_rejection_preserves_auth_failure_semantics():
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {}),
-            FakeResponse(200, "2026-07-06T00:32:03Z"),
             FakeResponse(401, {"unauthorized": True}),
+            FakeResponse(401, {"unauthorized": True}),
+            FakeResponse(200, "2026-07-06T00:32:03Z"),
         ]
     )
     client = _new_client(session)
@@ -1921,8 +1924,8 @@ async def test_server_time_response_is_optional_and_released(
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {"accessLevel": "basic"}),
-            response,
             FakeResponse(200, {"results": [{"endedAt": "2026-07-06T10:30:00Z"}]}),
+            response,
         ]
     )
 
@@ -1953,8 +1956,8 @@ async def test_server_time_inflight_body_deadlines_release_response(stop):
             FakeResponse(200, [{"id": "pet-1"}]),
             FakeResponse(200, [{"id": "collar-1"}]),
             FakeResponse(200, {}),
-            response,
             FakeResponse(200, {"results": [{"endedAt": "2026-07-06T10:30:00Z"}]}),
+            response,
         ]
     )
     client = _new_client(session)
@@ -1980,5 +1983,5 @@ async def test_server_time_inflight_body_deadlines_release_response(stop):
         await asyncio.gather(task, return_exceptions=True)
 
     assert response.released
-    assert len(session.gets) == (5 if stop == "clock-budget" else 4)
+    assert len(session.gets) == 5
     assert session.puts == []
