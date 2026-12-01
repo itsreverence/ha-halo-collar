@@ -1834,6 +1834,28 @@ async def test_server_time_transient_failure_preserves_core_state_and_walks(monk
 
 
 @pytest.mark.asyncio
+async def test_slow_walk_history_does_not_age_the_server_clock_sample(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(halo_api, "monotonic", lambda: clock[0])
+    client = _new_client(FakeSession())
+    original_get = client.async_get
+    paths = []
+
+    async def get_with_slow_walk_history(path):
+        paths.append(path)
+        if path == "/walk/my?page=1&pageSize=30":
+            clock[0] += 5
+        return await original_get(path)
+
+    monkeypatch.setattr(client, "async_get", get_with_slow_walk_history)
+
+    state = await client.async_fetch_state()
+
+    assert paths.index("/walk/my?page=1&pageSize=30") < paths.index("/system/server-date-time")
+    assert state.server_time_monotonic == clock[0] == 105.0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["/pet/my", "/collar/my", "/subscription/my"])
 async def test_required_core_fetch_failure_propagates(monkeypatch, path):
     client = _new_client(FakeSession())
