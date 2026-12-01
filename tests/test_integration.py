@@ -464,6 +464,99 @@ async def test_find_collar_button_is_opt_in_and_dispatches_one_synthetic_command
     assert _state_for_unique_id(hass, "sensor", "collar-1_find_collar_status").state == "ready"
 
 
+async def test_find_collar_presses_keep_one_removal_callback(hass, monkeypatch):
+    clock = [1_000.0]
+    monkeypatch.setattr(
+        "custom_components.halo_collar.controls.time", SimpleNamespace(monotonic=lambda: clock[0])
+    )
+    client = FakeHaloClient(_state())
+    entry = _entry({CONF_ENABLE_FIND_COLLAR: True})
+    entry.add_to_hass(hass)
+    await _setup(hass, entry, client)
+    entity_id = _state_for_unique_id(hass, "button", "collar-1_find_collar").entity_id
+    button = hass.data[DATA_INSTANCES]["button"].get_entity(entity_id)
+    callbacks = len(button._on_remove)
+
+    for _ in range(3):
+        await hass.services.async_call("button", "press", {"entity_id": entity_id}, blocking=True)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        clock[0] += 61
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    assert client.finds == ["collar-1"] * 3
+    assert len(button._on_remove) == callbacks
+
+
+async def test_find_collar_press_finishing_after_removal_schedules_nothing(hass, monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.halo_collar.controls.time", SimpleNamespace(monotonic=lambda: 1000.0)
+    )
+    client = FakeHaloClient(_state())
+    entry = _entry({CONF_ENABLE_FIND_COLLAR: True})
+    entry.add_to_hass(hass)
+    await _setup(hass, entry, client)
+    entity_id = _state_for_unique_id(hass, "button", "collar-1_find_collar").entity_id
+    button = hass.data[DATA_INSTANCES]["button"].get_entity(entity_id)
+    reply_waiting = asyncio.Event()
+    release_reply = asyncio.Event()
+
+    async def slow_reply(collar_id, *, pre_dispatch):
+        pre_dispatch()
+        client.finds.append(collar_id)
+        reply_waiting.set()
+        await release_reply.wait()
+
+    client.async_find_collar = slow_reply
+    timers = []
+    monkeypatch.setattr(
+        "custom_components.halo_collar.button.async_call_later",
+        lambda *args: timers.append(args) or (lambda: None),
+    )
+    task = asyncio.create_task(button.async_press())
+    try:
+        async with asyncio.timeout(10):
+            await reply_waiting.wait()
+        await button.async_remove()
+        release_reply.set()
+        await task
+    finally:
+        release_reply.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    await hass.async_block_till_done()
+
+    assert client.finds == ["collar-1"]
+    assert timers == []
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert _state_for_unique_id(hass, "sensor", "collar-1_find_collar_status").state == "cooldown"
+
+
+@pytest.mark.parametrize("unlinked", ["pet", "collar"])
+async def test_find_collar_button_needs_the_mapping_from_both_sides(hass, unlinked):
+    state = _state()
+    if unlinked == "pet":
+        del state.pets[0]["collarInfo"]["id"]
+    else:
+        del state.collars[0]["petInfo"]["id"]
+    client = FakeHaloClient(state)
+    entry = _entry({CONF_ENABLE_FIND_COLLAR: True})
+    entry.add_to_hass(hass)
+    await _setup(hass, entry, client)
+    status_id = _state_for_unique_id(hass, "sensor", "collar-1_find_collar_status").entity_id
+    button_id = _state_for_unique_id(hass, "button", "collar-1_find_collar").entity_id
+
+    assert hass.states.get(status_id).state == "mapping_unavailable"
+    assert hass.states.get(button_id).state == STATE_UNAVAILABLE
+
+    client.state = _state()
+    await hass.data[DOMAIN][entry.entry_id]["coordinator"].async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(status_id).state == "ready"
+    assert hass.states.get(button_id).state != STATE_UNAVAILABLE
+
+
 @pytest.mark.parametrize(("service", "enabled"), [("turn_on", True), ("turn_off", False)])
 async def test_fence_switch_writes_requested_mode_and_shows_confirmed_state(hass, service, enabled):
     state = _state()
@@ -1367,6 +1460,70 @@ async def test_fence_breach_event_fires_once_per_new_breach(hass, freezer, breac
 
     cleared = await refresh_with(None)
     assert (cleared.state, cleared.attributes) == (fired.state, fired.attributes)
+
+
+async def test_fence_breach_event_ignores_collar_dropout_and_stale_telemetry(hass, freezer):
+    state = _state()
+    collar = state.collars[0]
+    telemetry = collar["telemetry"]
+    telemetry["fenceBreach"] = {"fenceName": "Synthetic Earlier Fence"}
+    fresh = telemetry["manifest"]["timestamp"]
+    stale = (dt_util.utcnow() - timedelta(hours=1)).replace(microsecond=0).isoformat()
+    client = FakeHaloClient(state)
+    entry = _entry({})
+    entry.add_to_hass(hass)
+    await _setup(hass, entry, client)
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+
+    async def refresh(*, timestamp=fresh):
+        freezer.tick(60)
+        telemetry["manifest"]["timestamp"] = timestamp
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        return hass.states.get("event.cowboy_fence_breach_event")
+
+    state.collars.clear()
+    assert (await refresh()).state == STATE_UNAVAILABLE
+    state.collars.append(collar)
+    assert (await refresh()).state == STATE_UNKNOWN
+
+    telemetry["fenceBreach"] = {"fenceName": "Synthetic Fence", "direction": "exit"}
+    assert (await refresh(timestamp=stale)).state == STATE_UNKNOWN
+
+    fired = await refresh()
+    assert fired.state != STATE_UNKNOWN
+    assert fired.attributes["fenceName"] == "Synthetic Fence"
+    assert fired.attributes["direction"] == "exit"
+    for timestamp in (stale, fresh):
+        repeated = await refresh(timestamp=timestamp)
+        assert (repeated.state, repeated.attributes) == (fired.state, fired.attributes)
+
+
+async def test_fence_breach_event_does_not_replay_a_breach_seen_at_setup(hass, freezer):
+    state = _state()
+    telemetry = state.collars[0]["telemetry"]
+    telemetry["manifest"]["timestamp"] = (
+        (dt_util.utcnow() - timedelta(hours=1)).replace(microsecond=0).isoformat()
+    )
+    telemetry["fenceBreach"] = {"fenceName": "Synthetic Earlier Fence"}
+    client = FakeHaloClient(state)
+    entry = _entry({})
+    entry.add_to_hass(hass)
+    await _setup(hass, entry, client)
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+
+    async def refresh():
+        freezer.tick(60)
+        telemetry["manifest"]["timestamp"] = dt_util.utcnow().replace(microsecond=0).isoformat()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        return hass.states.get("event.cowboy_fence_breach_event")
+
+    assert (await refresh()).state == STATE_UNKNOWN
+    telemetry["fenceBreach"] = {"fenceName": "Synthetic Fence"}
+    fired = await refresh()
+    assert fired.state != STATE_UNKNOWN
+    assert fired.attributes["fenceName"] == "Synthetic Fence"
 
 
 @pytest.mark.parametrize(
