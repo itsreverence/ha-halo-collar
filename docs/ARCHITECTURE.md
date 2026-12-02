@@ -167,7 +167,7 @@ same entity IDs.
 ## Privacy boundary
 
 Config-entry diagnostics recursively redact generic provider IDs, names,
-serials, hardware UUIDs, reporting-collar and current-fence IDs, signed pet icon and report URLs, coordinates, credentials, and account fields. Diagnostics report only the Recall registration state name; the mobile ID, collar serials, and command numbers stay in the private Recall file. Stable collar IDs and
+serials, hardware UUIDs, reporting-collar and current-fence IDs, signed pet icon and report URLs, coordinates, credentials, and account fields. Redaction also matches the words in a key, so a new field such as `ownerEmail`, `nextFenceId`, or `homeCoordinates` is redacted without a list update. The public app-level OAuth `client_id` stays readable. Diagnostics report only the Recall registration state name; the mobile ID, collar serials, and command numbers stay in the private Recall file. Stable collar IDs and
 the local display name remain in Home Assistant's private device/entity
 registries because they provide durable identity and usable household labels;
 those local registries and backups must be protected as household data and are

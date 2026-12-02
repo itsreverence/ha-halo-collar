@@ -56,7 +56,7 @@ from custom_components.halo_collar.controls import (
     find_collar_cooldowns_for,
 )
 from custom_components.halo_collar.diagnostics import async_get_config_entry_diagnostics
-from custom_components.halo_collar.helpers import reported_activity_options
+from custom_components.halo_collar.helpers import REDACTED, reported_activity_options
 
 
 class FakeHaloClient:
@@ -1178,6 +1178,48 @@ async def test_diagnostics_never_export_credentials(hass):
 
     assert "secret_" not in serialized
     assert "owner@example.com" not in serialized
+
+
+async def test_diagnostics_keep_telemetry_and_redact_unlisted_private_fields(hass):
+    state = _state()
+    pet, collar = state.pets[0], state.collars[0]
+    collar["issues"] = _complete_issues()
+    collar["firmware"] = {"version": "1.2.3", "features": ["correctionMethodsWithIdAndExpiration"]}
+    collar["telemetry"]["manifest"]["reportingCollarId"] = "collar-1"
+    collar["telemetry"]["lastKnownLocation"] = {"latitude": 42.0, "longitude": -83.0}
+    pet["ownerEmail"] = "owner@example.com"
+    pet["nextFenceId"] = "PRIVATE_FENCE_ID"
+    state.subscription["billingAddress"] = {"line1": "PRIVATE_ADDRESS"}
+    expected_pet, expected_collar = deepcopy(pet), deepcopy(collar)
+    expected_subscription = deepcopy(state.subscription)
+    expected_pet.update(id=REDACTED, name=REDACTED, ownerEmail=REDACTED, nextFenceId=REDACTED)
+    expected_pet["collarInfo"]["id"] = REDACTED
+    expected_pet["telemetry"]["geoFence"] = {"name": REDACTED, "id": REDACTED}
+    expected_collar.update(id=REDACTED, serialNumber=REDACTED)
+    expected_collar["petInfo"].update(id=REDACTED, name=REDACTED, location=REDACTED)
+    expected_collar["telemetry"]["manifest"]["reportingCollarId"] = REDACTED
+    expected_collar["telemetry"]["lastKnownLocation"] = REDACTED
+    expected_subscription["features"][0]["featureType"]["id"] = REDACTED
+    expected_subscription["billingAddress"] = REDACTED
+    entry = _entry({})
+    entry.add_to_hass(hass)
+    await _setup(hass, entry, FakeHaloClient(state))
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diagnostics["entry"] == {
+        "data": {
+            CONF_ACCESS_TOKEN: REDACTED,
+            CONF_REFRESH_TOKEN: REDACTED,
+            CONF_EXPIRES_AT: 4_102_444_800.0,
+            CONF_CLIENT_ID: "halo.app.android",
+            CONF_CLIENT_SECRET: REDACTED,
+        },
+        "options": dict(entry.options),
+    }
+    assert diagnostics["pets"] == [expected_pet]
+    assert diagnostics["collars"] == [expected_collar]
+    assert diagnostics["subscription"] == expected_subscription
 
 
 async def test_diagnostics_walk_history_keeps_only_scalar_pet_metrics(hass):
