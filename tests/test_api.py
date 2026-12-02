@@ -99,13 +99,13 @@ class MinimumClientVersionSession(FakeSession):
         version = client_header.split("version=", 1)[1].split("&", 1)[0]
         parts = tuple(int(part) for part in version.split("."))
         provided = (*parts, *(0 for _ in range(4 - len(parts))))
-        if provided < (2, 11, 0, 583):
+        if provided < (2, 16, 0, 605):
             self.gets.append((url, headers))
             return JsonTextResponse(
                 400,
                 {
                     "details": {
-                        "minimalSupportedVersion": "2.11.0.583",
+                        "minimalSupportedVersion": "2.16.0.605",
                         "providedVersion": ".".join(str(part) for part in provided),
                     },
                     "errorCode": 3003,
@@ -161,7 +161,7 @@ async def test_fetch_state_recovers_from_observed_version_error(monkeypatch):
 
 
 class FutureMinimumClientVersionSession(FakeSession):
-    def __init__(self, minimum_version="2.14.0.100", *, error_code=3003, reject_attempts=1):
+    def __init__(self, minimum_version="2.20.0.100", *, error_code=3003, reject_attempts=1):
         super().__init__()
         self.minimum_version = minimum_version
         self.error_code = error_code
@@ -201,7 +201,7 @@ class ConcurrentFutureMinimumClientVersionSession(FakeSession):
         assert headers is not None
         version = headers["Halo-Client"].split("version=", 1)[1].split("&", 1)[0]
         self.versions.append((url, version))
-        if version == "2.13.0":
+        if version == "2.19.0":
             self.initial_requests += 1
             if self.initial_requests == 2:
                 self.initial_request_barrier.set()
@@ -210,7 +210,7 @@ class ConcurrentFutureMinimumClientVersionSession(FakeSession):
                 400,
                 {
                     "details": {
-                        "minimalSupportedVersion": "2.14.0.100",
+                        "minimalSupportedVersion": "2.20.0.100",
                         "providedVersion": version,
                     },
                     "errorCode": 3003,
@@ -238,7 +238,7 @@ class UnauthorizedThenVersionFloorSession(FakeSession):
                     400,
                     {
                         "details": {
-                            "minimalSupportedVersion": "2.14.0.100",
+                            "minimalSupportedVersion": "2.20.0.100",
                             "providedVersion": version,
                         },
                         "errorCode": 3003,
@@ -254,7 +254,7 @@ class TokenVersionFloorSession(FakeSession):
             400,
             {
                 "details": {
-                    "minimalSupportedVersion": "2.14.0.100",
+                    "minimalSupportedVersion": "2.20.0.100",
                 },
                 "errorCode": 3003,
             },
@@ -271,11 +271,11 @@ async def test_fetch_state_uses_supported_halo_android_client_version():
     state = await client.async_fetch_state()
 
     assert state.pets == [{"id": "pet1"}]
-    assert "version=2.13.0" in session.gets[0][1]["Halo-Client"]
+    assert "version=2.19.0" in session.gets[0][1]["Halo-Client"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("minimum_version", ["2.14.0", "2.14.0.100"])
+@pytest.mark.parametrize("minimum_version", ["2.20.0", "2.20.0.100"])
 async def test_read_adopts_valid_future_minimum_client_version_once(minimum_version):
     session = FutureMinimumClientVersionSession(minimum_version)
     client = _new_client(session)
@@ -285,7 +285,7 @@ async def test_read_adopts_valid_future_minimum_client_version_once(minimum_vers
     pets = await client.async_get("/pet/my")
 
     assert pets == [{"id": "pet1"}]
-    assert session.versions[:2] == ["2.13.0", minimum_version]
+    assert session.versions[:2] == ["2.19.0", minimum_version]
 
 
 @pytest.mark.asyncio
@@ -298,7 +298,7 @@ async def test_read_retries_future_minimum_client_version_only_once():
     with pytest.raises(HaloApiError, match=r"GET /pet/my failed: HTTP 400"):
         await client.async_get("/pet/my")
 
-    assert session.versions == ["2.13.0", "2.14.0.100"]
+    assert session.versions == ["2.19.0", "2.20.0.100"]
 
 
 @pytest.mark.asyncio
@@ -314,8 +314,8 @@ async def test_concurrent_reads_share_future_minimum_without_spurious_failure():
 
     assert pets == [{"id": "pet1"}]
     assert collars == [{"id": "collar1", "telemetry": {}}]
-    assert [version for _url, version in session.versions].count("2.13.0") == 2
-    assert [version for _url, version in session.versions].count("2.14.0.100") == 2
+    assert [version for _url, version in session.versions].count("2.19.0") == 2
+    assert [version for _url, version in session.versions].count("2.20.0.100") == 2
 
 
 @pytest.mark.asyncio
@@ -329,7 +329,7 @@ async def test_401_refresh_then_future_minimum_retries_each_recovery_once():
 
     assert pets == [{"id": "pet1"}]
     assert session.pet_attempts == 3
-    assert session.versions == ["2.13.0", "2.13.0", "2.14.0.100"]
+    assert session.versions == ["2.19.0", "2.19.0", "2.20.0.100"]
     assert len(session.posts) == 1
 
 
@@ -342,8 +342,8 @@ async def test_token_endpoint_version_floor_fails_closed_without_negotiation():
         await client.async_refresh_token()
 
     assert len(session.posts) == 1
-    assert "version=2.13.0" in session.posts[0][2]["Halo-Client"]
-    assert client._client_version == "2.13.0"
+    assert "version=2.19.0" in session.posts[0][2]["Halo-Client"]
+    assert client._client_version == "2.19.0"
     assert session.gets == []
 
 
@@ -351,16 +351,16 @@ async def test_token_endpoint_version_floor_fails_closed_without_negotiation():
 @pytest.mark.parametrize(
     ("minimum_version", "error_code"),
     [
-        ("2.14", 3003),
-        ("2.14.0.100.1", 3003),
-        ("2.14.0.beta", 3003),
-        ("2.14.0.100000", 3003),
-        ("2.13.0.0", 3003),
-        ("2.12.9.999", 3003),
-        ("2.14.0.100", 3004),
-        ("2.14.0.100", 3003.0),
-        ("2.14.0.100", "3003"),
-        ("2.14.0.100", True),
+        ("2.20", 3003),
+        ("2.20.0.100.1", 3003),
+        ("2.20.0.beta", 3003),
+        ("2.20.0.100000", 3003),
+        ("2.19.0.0", 3003),
+        ("2.18.9.999", 3003),
+        ("2.20.0.100", 3004),
+        ("2.20.0.100", 3003.0),
+        ("2.20.0.100", "3003"),
+        ("2.20.0.100", True),
     ],
 )
 async def test_read_rejects_untrusted_client_version_negotiation(minimum_version, error_code):
@@ -372,7 +372,7 @@ async def test_read_rejects_untrusted_client_version_negotiation(minimum_version
     with pytest.raises(HaloApiError, match=r"GET /pet/my failed: HTTP 400"):
         await client.async_get("/pet/my")
 
-    assert session.versions == ["2.13.0"]
+    assert session.versions == ["2.19.0"]
 
 
 @pytest.mark.parametrize(
@@ -383,12 +383,12 @@ async def test_read_rejects_untrusted_client_version_negotiation(minimum_version
         '{"errorCode": 3003}',
         '{"errorCode": 3003, "details": []}',
         '{"errorCode": 3003, "details": {"minimalSupportedVersion": 214}}',
-        '{"details": {"errorCode": 3003, "minimalSupportedVersion": "2.14.0"}}',
-        '{"errorCode": 3004, "details": {"errorCode": 3003, "minimalSupportedVersion": "2.14.0"}}',
+        '{"details": {"errorCode": 3003, "minimalSupportedVersion": "2.20.0"}}',
+        '{"errorCode": 3004, "details": {"errorCode": 3003, "minimalSupportedVersion": "2.20.0"}}',
     ],
 )
 def test_client_version_recovery_rejects_invalid_error_envelopes(payload):
-    assert halo_api._newer_minimum_client_version(payload, "2.13.0") is None
+    assert halo_api._newer_minimum_client_version(payload, "2.19.0") is None
 
 
 @pytest.mark.asyncio

@@ -730,6 +730,12 @@ def test_redact_masks_nested_reporting_collar_id_but_keeps_report_time():
     assert manifest == {"reportingCollarId": REDACTED, "timestamp": "2026-07-06T11:00:00Z"}
 
 
+def test_redact_masks_pet_and_collar_ids():
+    payload = {"petId": "fake-pet-id", "collarId": "fake-collar-id", "status": "ok"}
+
+    assert redact(payload) == {"petId": REDACTED, "collarId": REDACTED, "status": "ok"}
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [

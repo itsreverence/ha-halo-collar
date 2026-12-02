@@ -32,6 +32,8 @@ REDACT_KEYS = frozenset(
         "userid",
         "accountid",
         "deviceid",
+        "petid",
+        "collarid",
         "reportingcollarid",
         "currentgeofenceid",
         "iconurl",
