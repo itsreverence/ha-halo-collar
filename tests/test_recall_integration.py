@@ -88,6 +88,7 @@ class FakeRecallClient:
         self.state = state
         self.clock = clock
         self.fetch_error: Exception | None = None
+        self.window_reads = 0
         self.sent: list[tuple[str, int]] = []
         self.registrations: list[tuple[object, str]] = []
         self.registration_error: Exception | None = None
@@ -106,6 +107,7 @@ class FakeRecallClient:
         return state
 
     async def async_get_recall_window(self) -> timedelta:
+        self.window_reads += 1
         return timedelta(seconds=30)
 
     async def async_send_recall_whistle(self, pet_id, command, *, pre_dispatch):
@@ -369,7 +371,7 @@ async def test_press_paused_across_a_reload_sends_nothing(hass, client, monkeypa
     assert client.sent == []
 
 
-async def test_press_queued_across_a_reload_sends_nothing(hass, client):
+async def test_press_queued_across_a_reload_reads_and_sends_nothing(hass, client):
     entry = await _registered(hass)
     lock = control_lock_for(hass.data[DOMAIN], entry.entry_id)
 
@@ -386,7 +388,7 @@ async def test_press_queued_across_a_reload_sends_nothing(hass, client):
 
     with pytest.raises(HomeAssistantError, match="reloaded"):
         await press
-    assert client.sent == []
+    assert (client.window_reads, client.sent) == (0, [])
 
 
 async def test_ambiguous_registration_keeps_recall_off_and_is_never_resent(hass, client):

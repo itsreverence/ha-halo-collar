@@ -444,6 +444,16 @@ RUNTIME_MUTANTS = [
         RECALL,
         RECALL_SCENARIOS,
     ),
+    Mutant(
+        "recall reads Halo's configuration without the live-runtime check",
+        """            registration = _require_registered(self._registration)
+            ensure_live_runtime(is_current)
+""",
+        """            registration = _require_registered(self._registration)
+""",
+        RECALL,
+        "find and recall",
+    ),
 ]
 
 TIERS: dict[str, tuple[str, list[Mutant]]] = {
