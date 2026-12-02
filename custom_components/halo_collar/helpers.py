@@ -46,6 +46,77 @@ REDACT_KEYS = frozenset(
     }
 )
 
+# A key is also sensitive when any of its words is one of these.
+_SENSITIVE_WORDS = frozenset(
+    {
+        # Credentials
+        "token",
+        "tokens",
+        "secret",
+        "secrets",
+        "password",
+        "passwd",
+        "passphrase",
+        "credential",
+        "credentials",
+        "authorization",
+        "cookie",
+        "cookies",
+        "jwt",
+        "apikey",
+        # Hardware identifiers
+        "serial",
+        "imei",
+        "iccid",
+        "uuid",
+        "guid",
+        # Locations and network identifiers
+        "latitude",
+        "longitude",
+        "lat",
+        "lng",
+        "lon",
+        "location",
+        "locations",
+        "coordinate",
+        "coordinates",
+        "address",
+        "addresses",
+        "street",
+        "city",
+        "postal",
+        "zip",
+        "zipcode",
+        "ssid",
+        "bssid",
+        "mac",
+        # Contact details
+        "email",
+        "emails",
+        "phone",
+        "phones",
+    }
+)
+# A key is also sensitive when its last word is one of these: "petId" matches, "idType" does not.
+_SENSITIVE_LAST_WORDS = frozenset(
+    {
+        "id",
+        "ids",
+        "identifier",
+        "identifiers",
+        "key",
+        "keys",
+        "name",
+        "names",
+        "url",
+        "urls",
+        "uri",
+        "uris",
+    }
+)
+# An uppercase run with an optional plural "s" ("IDs"), a capitalized or lowercase word, a number.
+_KEY_WORD = re.compile(r"[A-Z]+s?(?![a-z])|[A-Z]?[a-z]+|\d+")
+
 STALE_AFTER_SECONDS = 900
 MAX_FUTURE_TELEMETRY_SKEW_SECONDS = 300
 # FirmwareFeaturesDto.CorrectionMethodsWithIdAndExpiration (25): numbered, expiring commands.
@@ -141,23 +212,34 @@ class WalkSummary(TypedDict):
     start_trigger: str | None
 
 
-def _redaction_key(key: Any) -> str | None:
+def _key_words(key: str) -> tuple[str, ...]:
+    """Split a key into lowercase words, so ``userID`` becomes ``("user", "id")``."""
+    return tuple(word.lower() for word in _KEY_WORD.findall(key))
+
+
+def _is_sensitive_key(key: Any, keys: frozenset[str]) -> bool:
     if not isinstance(key, str):
-        return None
-    return key.lower().replace("_", "").replace("-", "")
+        return False
+    if key.lower().replace("_", "").replace("-", "") in keys:
+        return True
+    words = _key_words(key)
+    return bool(words) and (
+        words[-1] in _SENSITIVE_LAST_WORDS or not _SENSITIVE_WORDS.isdisjoint(words)
+    )
 
 
 def redact(data: Any, keys: frozenset[str] = REDACT_KEYS) -> Any:
     """Recursively replace values of sensitive keys with '**REDACTED**'.
 
-    A matching key is redacted wholesale even when its value is a container
-    (e.g. ``location: {...}``), so unknown nested key names cannot leak. Keys
-    match ignoring case, ``_`` and ``-``, so ``refresh_token`` and
-    ``refreshToken`` are the same key.
+    A key is sensitive when it is in ``keys``, ignoring case, ``_`` and ``-``,
+    or when its words match the word rules above. The word rules always apply,
+    so a custom ``keys`` can add exact names but never removes a rule. A
+    sensitive key is redacted wholesale even when its value is a container
+    (e.g. ``location: {...}``), so unknown nested key names cannot leak.
     """
     if isinstance(data, dict):
         return {
-            key: (REDACTED if _redaction_key(key) in keys else redact(value, keys))
+            key: (REDACTED if _is_sensitive_key(key, keys) else redact(value, keys))
             for key, value in data.items()
         }
     if isinstance(data, list):
