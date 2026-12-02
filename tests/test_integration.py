@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResultType
@@ -47,6 +47,8 @@ from custom_components.halo_collar.const import (
     CONF_STALE_AFTER,
     DEFAULT_API_BASE,
     DEFAULT_AUTH_BASE,
+    DEFAULT_CLIENT_ID,
+    DEFAULT_CLIENT_SECRET,
     DOMAIN,
 )
 from custom_components.halo_collar.control_status import find_status_signal
@@ -1950,6 +1952,36 @@ async def test_runtime_expiry_only_token_renewal_is_persisted_without_reload(has
     reload_mock.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "saved", [{}, {CONF_CLIENT_ID: "", CONF_CLIENT_SECRET: ""}], ids=["omitted", "blank"]
+)
+async def test_setup_uses_built_in_oauth_client_when_none_is_saved(hass, saved):
+    client = FakeHaloClient(_state())
+    entry = _entry({})
+    entry.add_to_hass(hass)
+    data = {
+        key: value
+        for key, value in entry.data.items()
+        if key not in (CONF_CLIENT_ID, CONF_CLIENT_SECRET)
+    }
+    hass.config_entries.async_update_entry(entry, data={**data, **saved})
+    built = []
+
+    def build_client(**kwargs):
+        built.append(kwargs)
+        client.on_token_update = kwargs["on_token_update"]
+        return client
+
+    with patch("custom_components.halo_collar.api.HaloApiClient", side_effect=build_client):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert [(kwargs["client_id"], kwargs["client_secret"]) for kwargs in built] == [
+        (DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET)
+    ]
+
+
 @pytest.fixture
 async def real_client_entry(hass, aioclient_mock):
     entry = _entry({CONF_ENABLE_FENCE_CONTROLS: False})
@@ -1969,6 +2001,65 @@ async def real_client_entry(hass, aioclient_mock):
     assert entry.state is ConfigEntryState.LOADED
     assert isinstance(hass.data[DOMAIN][entry.entry_id]["client"], halo_api.HaloApiClient)
     return entry
+
+
+async def test_reconfigure_signs_in_and_reloads_with_the_new_oauth_client(
+    hass, real_client_entry, aioclient_mock
+):
+    entry = real_client_entry
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_EMAIL: "owner@example.com"}
+    )
+    await hass.async_block_till_done()
+    options = dict(entry.options)
+    old_client = hass.data[DOMAIN][entry.entry_id]["client"]
+    aioclient_mock.post(
+        f"{DEFAULT_AUTH_BASE}/connect/token",
+        json={
+            "access_token": "reconfigured-access",
+            "refresh_token": "reconfigured-refresh",
+            "expires_in": 7200,
+        },
+    )
+    first_call = len(aioclient_mock.mock_calls)
+
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"],
+        {
+            CONF_EMAIL: "owner@example.com",
+            CONF_PASSWORD: "synthetic-password",
+            CONF_CLIENT_ID: "custom-client",
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.state is ConfigEntryState.LOADED
+    client = hass.data[DOMAIN][entry.entry_id]["client"]
+    assert client is not old_client
+    assert entry.data[CONF_CLIENT_ID] == "custom-client"
+    assert CONF_CLIENT_SECRET not in entry.data
+    assert entry.data[CONF_REFRESH_TOKEN] == "reconfigured-refresh"
+    assert dict(entry.options) == options
+
+    await client.async_refresh_token()
+    token_requests = [
+        call[2]
+        for call in aioclient_mock.mock_calls[first_call:]
+        if call[1].path == "/connect/token"
+    ]
+    assert [
+        (request["grant_type"], request["client_id"], request["client_secret"])
+        for request in token_requests
+    ] == [
+        ("password", "custom-client", DEFAULT_CLIENT_SECRET),
+        ("refresh_token", "custom-client", DEFAULT_CLIENT_SECRET),
+    ]
+    assert token_requests[-1]["refresh_token"] == "reconfigured-refresh"
 
 
 @pytest.mark.parametrize("same_credentials", [False, True], ids=["different", "identical"])
@@ -2042,7 +2133,9 @@ async def test_successful_reauth_reloads_once_without_listener_warning(
         client = hass.data[DOMAIN][entry.entry_id]["client"]
         assert client is not old_client
         assert {key: client.token_snapshot[key] for key in expected} == expected
-        assert dict(entry.data) == {**original, **expected}
+        # The fixture saved a copy of the built-in client ID, which reauth drops.
+        saved = {key: value for key, value in original.items() if key != CONF_CLIENT_ID}
+        assert dict(entry.data) == {**saved, **expected}
         assert not [
             record.getMessage()
             for record in caplog.records
