@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -26,6 +27,8 @@ REQUEST_TIMEOUT_SECONDS = 30
 OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS = 5
 OPTIONAL_WALK_HISTORY_TIMEOUT_SECONDS = 5
 RECALL_WINDOW_TIMEOUT_SECONDS = 5
+# Halo's discovery document and key set are each a few kilobytes.
+OIDC_DOCUMENT_MAX_BYTES = 64 * 1024
 # RunInstantCorrectionDto.CommandNumber is a signed 32-bit integer.
 HALO_RECALL_MAX_COMMAND_NUMBER = 2**31 - 1
 # The only correction type this integration can send. The same endpoint also delivers
@@ -285,6 +288,20 @@ def _parse_timespan(value: Any) -> timedelta | None:
 
 def _utc_wire_time(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_same_https_origin(url: Any, origin: str) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        candidate, trusted = urlsplit(url), urlsplit(origin)
+    except ValueError:
+        return False
+    return (
+        candidate.scheme == trusted.scheme == "https"
+        and candidate.netloc == trusted.netloc
+        and not candidate.fragment
+    )
 
 
 def _path_id(value: Any, kind: str) -> str:
@@ -688,7 +705,76 @@ class HaloApiClient:
             }
         )
 
-    async def _async_token_request(self, data: dict[str, str]) -> None:
+    async def async_exchange_authorization_code(
+        self, code: str, *, redirect_uri: str, code_verifier: str
+    ) -> str:
+        """Redeem one PKCE authorization code and return its still unverified ID token.
+
+        The access and refresh tokens are committed as after a password sign-in, so
+        the caller must verify the ID token before it saves or trusts anything.
+        """
+        if not self._client_secret:
+            raise HaloApiError("Halo OAuth client secret is required to sign in")
+        payload = await self._async_token_request(
+            {
+                "grant_type": "authorization_code",
+                "client_id": self._client_id,
+                "client_secret": self._client_secret,
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "code_verifier": code_verifier,
+            }
+        )
+        id_token = payload.get("id_token")
+        if not isinstance(id_token, str) or not id_token:
+            raise HaloAuthError("Token request returned no id_token")
+        return id_token
+
+    async def async_fetch_oidc_jwks(self) -> dict[str, Any]:
+        """Read the ID-token signing keys that Halo's own discovery document names."""
+        discovery = await self._async_get_oidc_document(
+            f"{self._auth_base}/.well-known/openid-configuration"
+        )
+        if discovery.get("issuer") != self._auth_base:
+            raise HaloApiError("Halo sign-in metadata named a different issuer")
+        jwks_uri = discovery.get("jwks_uri")
+        if not _is_same_https_origin(jwks_uri, self._auth_base):
+            raise HaloApiError("Halo sign-in metadata named keys on another origin")
+        jwks = await self._async_get_oidc_document(jwks_uri)
+        if not isinstance(jwks.get("keys"), list):
+            raise HaloApiError("Halo sign-in keys were malformed")
+        return jwks
+
+    async def _async_get_oidc_document(self, url: str) -> dict[str, Any]:
+        response = None
+        try:
+            async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+                response = await self._session.get(
+                    url, headers={"Accept": "application/json"}, allow_redirects=False
+                )
+                if response.status != 200:
+                    raise HaloApiError(f"Halo sign-in metadata returned HTTP {response.status}")
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(OIDC_DOCUMENT_MAX_BYTES):
+                    body += chunk
+                    if len(body) > OIDC_DOCUMENT_MAX_BYTES:
+                        raise HaloApiError("Halo sign-in metadata was too large")
+            document = json.loads(body)
+        except HaloApiError:
+            raise
+        except (TimeoutError, aiohttp.ClientError) as err:
+            raise HaloApiError(f"Halo sign-in metadata request failed: {_error_text(err)}") from err
+        except (ValueError, RecursionError):
+            raise HaloApiError("Halo sign-in metadata was not valid JSON") from None
+        finally:
+            release = getattr(response, "release", None)
+            if callable(release):
+                release()
+        if not isinstance(document, dict):
+            raise HaloApiError("Halo sign-in metadata was not an object")
+        return document
+
+    async def _async_token_request(self, data: dict[str, str]) -> dict[str, Any]:
         response = None
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
@@ -753,6 +839,7 @@ class HaloApiClient:
         self._expires_at = time.time() + expires_in_seconds - TOKEN_REFRESH_SKEW_SECONDS
         if self._on_token_update is not None:
             self._on_token_update(self.token_snapshot)
+        return payload
 
     def _headers(self, *, client_version: str | None = None) -> dict[str, str]:
         return {

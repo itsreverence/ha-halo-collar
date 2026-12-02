@@ -24,6 +24,8 @@
 
 Reauthentication renews credentials for the account already saved in this integration. Email comparison ignores surrounding spaces and capitalization. Use the saved account's email and current Halo password. A different email is rejected before sign-in. To use a different account, add a separate Halo Collar integration.
 
+An integration added with the experimental [browser sign-in](README.md#browser-sign-in-experimental) reauthenticates through the same browser steps. Home Assistant compares the account in Halo's new ID token with the saved one and rejects a different account without changing credentials.
+
 If Home Assistant reports that the account or OAuth settings changed during sign-in, restart reauthentication from the current integration. If the saved identity is missing or inconsistent, reauthentication stops without changing credentials. It does not repair, migrate, or delete the entry. Check that you selected the intended integration and consult the [support routes](#bugs-and-feature-requests) if you need help.
 
 Reauthentication reuses the saved OAuth client ID and secret. Neither reauthentication nor **Configure** can replace them. Updating the integration does not replace settings already saved in an entry. If an existing entry needs different OAuth settings, use the [support routes](#bugs-and-feature-requests) before choosing remove-and-add recovery.

@@ -68,7 +68,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: true
-      - name: Exercise tracker, options flow, and writes against Home Assistant 2024.12.0
+      - name: Exercise tracker, options flow, writes, and SSO sign-in against Home Assistant 2024.12.0
         run: >-
           uv run --isolated --python 3.12.7
           --with homeassistant==2024.12.0
@@ -80,6 +80,7 @@ jobs:
           tests/test_api_transport.py
           tests/test_status_compat.py
           tests/test_telemetry_compat.py
+          tests/test_oidc.py
 
   release-artifacts:
     name: release artifact integrity
