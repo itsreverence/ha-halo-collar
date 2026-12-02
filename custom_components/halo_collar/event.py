@@ -6,7 +6,9 @@ from homeassistant.components.event import EventEntity
 from homeassistant.core import callback
 
 from .const import DOMAIN
+from .controls import telemetry_stale_after
 from .entity import HaloEntity
+from .helpers import is_online
 
 EVENT_FENCE_BREACH = "fence_breach"
 
@@ -27,16 +29,19 @@ class HaloFenceBreachEvent(HaloEntity, EventEntity):
     def __init__(self, coordinator, entry, collar) -> None:
         super().__init__(coordinator, entry, collar)
         self._attr_unique_id = f"{self._collar_id}_fence_breach_event"
-        self._last_breach = self._current_breach()
-
-    def _current_breach(self) -> Any:
-        return ((self.collar or {}).get("telemetry") or {}).get("fenceBreach")
+        self._last_breach = _breach(collar)
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        breach = self._current_breach()
-        if breach is not None and breach != self._last_breach:
-            attributes = breach if isinstance(breach, dict) else {"detail": breach}
-            self._trigger_event(EVENT_FENCE_BREACH, attributes)
-        self._last_breach = breach
+        collar = self.collar
+        if collar is not None and is_online(collar, stale_after=telemetry_stale_after(self._entry)):
+            breach = _breach(collar)
+            if breach is not None and breach != self._last_breach:
+                attributes = breach if isinstance(breach, dict) else {"detail": breach}
+                self._trigger_event(EVENT_FENCE_BREACH, attributes)
+            self._last_breach = breach
         super()._handle_coordinator_update()
+
+
+def _breach(collar: dict[str, Any]) -> Any:
+    return (collar.get("telemetry") or {}).get("fenceBreach")

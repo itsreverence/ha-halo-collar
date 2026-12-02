@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import cast
 
 from homeassistant.components.button import ButtonEntity
@@ -15,7 +16,7 @@ from .const import (
     CONF_ENABLE_RECALL_WHISTLE,
     DOMAIN,
 )
-from .control_status import find_status_signal
+from .control_status import ControlReason, control_status_reason, find_status_signal
 from .controls import (
     HaloControlError,
     async_find_collar,
@@ -27,7 +28,7 @@ from .controls import (
     live_runtime_check,
 )
 from .entity import HaloDogEntity, HaloEntity
-from .helpers import has_active_walk, is_online, subscription_feature_enabled
+from .helpers import is_online
 from .recall_runtime import (
     RECALL_BUTTON_SUFFIX,
     recall_dogs,
@@ -145,21 +146,32 @@ class HaloFindCollarButton(HaloEntity, ButtonEntity):
         self._control_lock = control_lock
         self._is_current = is_current
         self._cooldowns = cooldowns
+        self._added = False
         self._cancel_cooldown_update = None
         self._attr_unique_id = f"{self._collar_id}_find_collar"
 
     async def async_added_to_hass(self) -> None:
         """Register coordinator updates and restore any in-flight cooldown timer."""
         await super().async_added_to_hass()
-        self._schedule_cooldown_update(write_state=False)
+        self._added = True
+        self.async_on_remove(self._async_removed)
+        self._schedule_cooldown_update()
 
     @callback
-    def _schedule_cooldown_update(self, *, write_state: bool = True) -> None:
-        """Update availability exactly when the monotonic cooldown expires."""
+    def _async_removed(self) -> None:
+        self._added = False
+        self._cancel_cooldown_timer()
+
+    @callback
+    def _cancel_cooldown_timer(self) -> None:
         if self._cancel_cooldown_update is not None:
             self._cancel_cooldown_update()
             self._cancel_cooldown_update = None
 
+    @callback
+    def _schedule_cooldown_update(self) -> None:
+        """Update availability exactly when the monotonic cooldown expires."""
+        self._cancel_cooldown_timer()
         remaining = find_collar_cooldown_remaining(self._cooldowns, self._collar_id)
         if remaining > 0:
             self._cancel_cooldown_update = async_call_later(
@@ -167,32 +179,30 @@ class HaloFindCollarButton(HaloEntity, ButtonEntity):
                 remaining,
                 self._async_cooldown_finished,
             )
-            self.async_on_remove(self._cancel_cooldown_update)
-        if write_state:
-            self.async_write_ha_state()
 
     @callback
     def _async_cooldown_finished(self, _now) -> None:
         """Recheck the monotonic deadline and make the button available promptly."""
         self._cancel_cooldown_update = None
         if find_collar_cooldown_remaining(self._cooldowns, self._collar_id) > 0:
-            self._schedule_cooldown_update(write_state=False)
+            self._schedule_cooldown_update()
             return
         self.async_write_ha_state()
 
     @property
     def available(self) -> bool:  # pyright: ignore[reportIncompatibleVariableOverride]
-        collar = self.collar
-        pet = self.pet
-        state = cast(HaloState, self.coordinator.data)
         return (
-            self.coordinator.last_update_success
-            and collar is not None
-            and pet is not None
-            and is_online(collar, stale_after=control_stale_after(self._entry))
-            and not has_active_walk(pet, collar)
-            and subscription_feature_enabled(state.subscription, "findcollar")
-            and find_collar_cooldown_remaining(self._cooldowns, self._collar_id) <= 0
+            control_status_reason(
+                cast(HaloState, self.coordinator.data),
+                action="find_collar",
+                collar_id=self._collar_id,
+                options=self._entry.options,
+                cloud_success=self.coordinator.last_update_success,
+                stale_after=control_stale_after(self._entry),
+                cooldown_remaining=find_collar_cooldown_remaining(self._cooldowns, self._collar_id),
+                now=datetime.now(UTC),
+            )
+            is ControlReason.READY
         )
 
     async def async_press(self) -> None:
@@ -216,7 +226,9 @@ class HaloFindCollarButton(HaloEntity, ButtonEntity):
             async_dispatcher_send(
                 self.hass, find_status_signal(self._entry.entry_id, self._collar_id)
             )
-            self._schedule_cooldown_update()
+            if self._added:
+                self._schedule_cooldown_update()
+                self.async_write_ha_state()
 
 
 class HaloRecallWhistleButton(HaloDogEntity, ButtonEntity):
