@@ -29,10 +29,10 @@ Tests that require Home Assistant skip when it is absent.
 
 ### Pinned Home Assistant contract
 
-Run the full Home Assistant 2026.11.1 contract separately so its dependency graph
+Run the full Home Assistant 2026.12.0 contract separately so its dependency graph
 stays out of the project lockfile. This target advances when maintainers update
 `requirements_test_ha_stable.txt`, not whenever Home Assistant releases a version.
-The requirements pin the official `pytest-homeassistant==2026.11.1` harness,
+The requirements pin the official `pytest-homeassistant==2026.12.0` harness,
 whose version matches the Home Assistant release it installs, and
 `voluptuous-serialize==2.7.0`:
 
