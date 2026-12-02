@@ -13,7 +13,7 @@ Home Assistant config entry (email, tokens, expiry, OAuth client settings; no pa
      -> serialize access-token refresh within each client
      -> synchronously submit validated token rotations to the config entry before continuing
      -> required GET /pet/my, /collar/my, /subscription/my
-     -> optional GET /system/server-date-time, then /walk/my?page=1&pageSize=30
+     -> optional GET /walk/my?page=1&pageSize=30, then /system/server-date-time
      -> opt-in fence outlines: GET /geofence/my (unconfirmed route) at startup,
         then hourly or when a reported current fence changes
      -> 30s request timeout; GET retries selected transient statuses and request failures
@@ -136,7 +136,7 @@ One `RecallOwner` per config entry, kept across reloads like the control lock, o
 - **Storage.** One versioned private file per entry under Home Assistant's storage directory, written atomically in the executor with write errors propagated. It is bound to a hash of the account email. An unreadable, foreign, or malformed file, including one that holds anything but a JSON object, fails closed and never becomes a fresh registration. Only a missing file means nothing was saved. Removing the entry deletes it under the control lock.
 - **Cooldown.** A per-serial 60-second monotonic cooldown starts at the dispatch boundary for every attempted send. Loading an existing registration after a restart starts a 60-second hold for every collar, because a dispatch just before the restart left no cooldown in memory.
 
-A press, under the shared control lock, checks the opt-in and registration, reads `correction.runPositiveCorrectionExpiration` from `GET /configuration` (a .NET TimeSpan or seconds; missing or malformed refuses), forces a refresh that must fetch a new snapshot on the entry's live runtime, and classifies the fresh snapshot. It requires the exact pet, its collar, and a unique serial that all name each other; a fresh report; an explicitly inactive walk in both payloads; firmware feature `CorrectionMethodsWithIdAndExpiration`; an unexhausted counter; and no cooldown. The expiry is the server time from that refresh plus the shorter of Halo's window and 30 seconds, floored to the second. The press then saves the spent number and, immediately before the one POST, rechecks that the runtime is still live, reclassifies the current snapshot, requires the same pet, collar, and serial, requires at least two seconds of remaining lifetime measured from when the server-time request started, and commits the cooldown. Only a well-formed 2xx `Success` returns normally; `OldCommandNumber`, `CommandExpired`, and every ambiguous outcome raise. Cancellation after dispatch waits for the reply and any resync save.
+A press, under the shared control lock, checks the opt-in, the registration, and that the entry's runtime is still live, reads `correction.runPositiveCorrectionExpiration` from `GET /configuration` (a .NET TimeSpan or seconds; missing or malformed refuses), forces a refresh that must fetch a new snapshot on the entry's live runtime, and classifies the fresh snapshot. It requires the exact pet, its collar, and a unique serial that all name each other; a fresh report; an explicitly inactive walk in both payloads; firmware feature `CorrectionMethodsWithIdAndExpiration`; an unexhausted counter; and no cooldown. The expiry is the server time from that refresh plus the shorter of Halo's window and 30 seconds, floored to the second. The press then saves the spent number and, immediately before the one POST, rechecks that the runtime is still live, reclassifies the current snapshot, requires the same pet, collar, and serial, requires at least two seconds of remaining lifetime measured from when the server-time request started, and commits the cooldown. Only a well-formed 2xx `Success` returns normally; `OldCommandNumber`, `CommandExpired`, and every ambiguous outcome raise. Cancellation after dispatch waits for the reply and any resync save.
 
 The button stays available whenever it is loaded. Home Assistant skips unavailable entities in a `button.press` call without an error, so a gated button would make an automation's whistle vanish silently. Every refusal raises a `HomeAssistantError` with its reason instead. The status sensor is the readiness preview. Both are keyed by pet ID, so an automation keeps targeting the same dog after a collar swap. Each dog that wears a collar exactly gets both, on that collar's device. When a refresh shows a dog wearing a different collar, or none, the entry reloads once, so the entities move to the device of the collar the dog now wears and a device target presses the dog wearing that collar. A dog that already has a Recall button keeps both through a reload while Halo reports no collar for it; they then sit on no device and a press raises the mapping reason. A dog that never wore a collar gets neither, so no automation can target it. While the entry itself is not loaded, for example during setup retry, no entity exists and Home Assistant skips a press without an error; the integration cannot change that.
 
@@ -149,15 +149,17 @@ Do not add other correction types, fence geometry writes, other collar wake/cont
 Each GET retry loop allows two retries after the first attempt, with 1- and 3-second backoffs. It retries HTTP 429, 500, 502, 503, and 504, timeouts, `aiohttp.ClientError`, and invalid JSON (`ValueError`). Optional-read budgets can end the loop earlier. Raised and logged errors retain status and operation context but omit provider response bodies and resource-bearing write paths so account data and pet/collar IDs are not echoed into Home Assistant logs.
 
 Required pets, collars, and subscription responses are fetched and validated before
-optional reads. Server time is diagnostic-only and has a five-second total budget,
-including token refresh, GET retries, and response-body reads. A timeout or any
-non-authentication `HaloApiError`, including permanent HTTP errors and malformed
-JSON, leaves `server_time` as `None` and allows walk enrichment to continue. Successful
-strings are retained; other successful payload types also become `None`.
-Authentication failures, external cancellation, and unexpected programming errors
-propagate. Cancellation during a response-body read releases the response.
-Walk history retains its separate five-second optional budget. Downloading
-diagnostics reads the cached coordinator snapshot and makes no network request.
+optional reads. Walk history is read before server time, so a slow walk-history read
+does not shorten a Recall command's lifetime, which is measured from the start of the
+server-time request. Server time has a five-second total budget, including token
+refresh, GET retries, and response-body reads. A timeout or any non-authentication
+`HaloApiError`, including permanent HTTP errors and malformed JSON, leaves
+`server_time` as `None` and keeps the walk history already read. Successful strings
+are retained; other successful payload types also become `None`. Authentication
+failures, external cancellation, and unexpected programming errors propagate.
+Cancellation during a response-body read releases the response. Walk history has its
+own five-second optional budget. Downloading diagnostics reads the cached
+coordinator snapshot and makes no network request.
 
 Coordinator failures mark telemetry and controls unavailable until a successful
 refresh. The provider boundary rejects pet/collar lists with missing, non-string,

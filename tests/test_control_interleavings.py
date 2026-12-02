@@ -656,6 +656,8 @@ class Harness:
 
         async def configuration_get(path):
             assert path == "/configuration"
+            if not self.runtime_current:
+                self.fail(f"txn{CURRENT_TXN.get()} read Halo's configuration after a reload")
             if await self.gate("configuration", ("ok", "fail")) == "fail":
                 raise HaloApiError("configuration unavailable")
             return {"correction": {"runPositiveCorrectionExpiration": RECALL_WINDOW}}
@@ -879,7 +881,13 @@ SCENARIOS = [
         budget=2,
         halo_next=5,
     ),
-    Scenario("find+recall", ("find", "recall"), ("success", "success"), ("walk_active",), budget=1),
+    Scenario(
+        "find+recall",
+        ("find", "recall"),
+        ("success", "success"),
+        ("walk_active", *RUNTIME_ENV),
+        budget=1,
+    ),
     Scenario(
         "disable+recall", ("disable", "recall"), ("success", "success"), ("walk_active",), budget=1
     ),

@@ -407,6 +407,7 @@ class RecallOwner:
                 raise HaloControlError(REFUSALS[RecallReason.DISABLED])
             await self._async_ensure_loaded()
             registration = _require_registered(self._registration)
+            ensure_live_runtime(is_current)
             window = min(await client.async_get_recall_window(), RECALL_MAX_LIFETIME)
 
             await async_preflight_refresh(
