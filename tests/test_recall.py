@@ -63,6 +63,7 @@ class MemoryStore:
         self.fail_saves = 0
         self.saves: list[dict] = []
         self.gate: asyncio.Event | None = None
+        self.held = asyncio.Event()
 
     async def async_load(self):
         if self.fail_load:
@@ -71,6 +72,7 @@ class MemoryStore:
 
     async def async_save(self, data):
         if self.gate is not None:
+            self.held.set()
             await self.gate.wait()
         if self.fail_saves:
             self.fail_saves -= 1
@@ -147,6 +149,7 @@ class FakeClient:
         self.before_dispatch = None
         self.on_dispatch = None
         self.reply_gate: asyncio.Event | None = None
+        self.held = asyncio.Event()
 
     async def async_get_recall_window(self):
         self.window_reads += 1
@@ -162,6 +165,7 @@ class FakeClient:
         if self.on_dispatch is not None:
             self.on_dispatch()
         if self.reply_gate is not None:
+            self.held.set()
             await self.reply_gate.wait()
 
     async def async_send_recall_whistle(self, pet_id, command, *, pre_dispatch):
@@ -521,9 +525,9 @@ async def test_reservation_storage_failure_sends_nothing(rig):
 async def test_cancel_during_reservation_finishes_the_write_and_sends_nothing(rig):
     rig.store.gate = asyncio.Event()
     task = asyncio.create_task(rig.press())
-    await asyncio.sleep(0.01)
+    await rig.store.held.wait()
     task.cancel()
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
     assert not task.done()
 
     rig.store.gate.set()
@@ -539,10 +543,10 @@ async def test_cancel_after_dispatch_waits_for_the_reply_and_resync(rig):
     rig.client.reply = HaloRecallStaleNumber(9)
     rig.client.reply_gate = asyncio.Event()
     task = asyncio.create_task(rig.press())
-    await asyncio.sleep(0.01)
+    await rig.client.held.wait()
     assert len(rig.client.sent) == 1
     task.cancel()
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
     assert not task.done()
     assert rig.lock.locked()
 
@@ -557,7 +561,7 @@ async def test_cancel_after_dispatch_waits_for_the_reply_and_resync(rig):
 async def test_press_waits_for_the_shared_control_lock(rig):
     await rig.lock.acquire()
     task = asyncio.create_task(rig.press())
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
     assert rig.client.window_reads == 0
     rig.lock.release()
     await task
@@ -629,7 +633,7 @@ async def test_registration_that_never_dispatched_can_be_retried(clock, failure)
         value.client.before_dispatch = None
         value.store.gate = asyncio.Event()
         task = asyncio.create_task(value.register())
-        await asyncio.sleep(0.01)
+        await value.store.held.wait()
         task.cancel()
         value.store.gate.set()
         with pytest.raises(asyncio.CancelledError):
@@ -647,9 +651,10 @@ async def test_cancelled_registration_after_dispatch_still_records_the_result(cl
     value.client.reply_gate = asyncio.Event()
     await value.load()
     task = asyncio.create_task(value.register())
-    await asyncio.sleep(0.01)
+    await value.client.held.wait()
     task.cancel()
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
+    assert not task.done()
     value.client.reply_gate.set()
 
     with pytest.raises(asyncio.CancelledError):
