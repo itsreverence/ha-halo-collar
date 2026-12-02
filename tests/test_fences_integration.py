@@ -18,7 +18,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components import halo_collar
-from custom_components.halo_collar.api import EXPERIMENTAL_GEOFENCES_PATH, HaloApiError, HaloState
+from custom_components.halo_collar.api import HaloApiError, HaloState
 from custom_components.halo_collar.const import (
     CONF_ACCESS_TOKEN,
     CONF_CLIENT_ID,
@@ -47,18 +47,37 @@ SQUARE = [
 ]
 
 
+GEOFENCES_URL = f"{DEFAULT_API_BASE}/geo-fence/my?page=1&pageSize=50"
+
+
 def _fence_payload(count=1, points=SQUARE):
+    """One page of GET /geo-fence/my in the shape a live account returns."""
     return {
-        "geoFencesToDisplay": [
+        "pageNumber": 1,
+        "pageSize": 50,
+        "totalNumberOfPages": 1,
+        "totalNumberOfItems": count,
+        "results": [
             {
+                "zones": [
+                    {"type": zone_type, "locationPoints": points}
+                    for zone_type in ("safe", "warning", "danger")
+                ],
+                "publicVisibilityType": "private",
+                "activityType": "home",
+                "isEnabled": True,
+                "description": None,
+                "petsSync": [
+                    {"petId": "PRIVATE_PET_ID", "status": "completed", "isAssigned": True}
+                ],
+                "created": "2026-01-01T00:00:00Z",
+                "address": {"publicPlaceName": None, "city": "PRIVATE_CITY"},
+                "thumbnailUrl": "https://storage.invalid/PRIVATE_THUMBNAIL.png",
                 "id": "PRIVATE_FENCE_ID",
                 "name": "PRIVATE_FENCE_NAME",
-                "isEnabled": True,
-                "petsSync": [{"petId": "pet-1", "status": "synced"}],
-                "zones": [{"type": "outer", "locationPoints": points}],
             }
             for _ in range(count)
-        ]
+        ],
     }
 
 
@@ -173,8 +192,7 @@ def _url(entry_id):
 
 
 def _geofence_calls(aioclient_mock):
-    url = f"{DEFAULT_API_BASE}{EXPERIMENTAL_GEOFENCES_PATH}"
-    return [call for call in aioclient_mock.mock_calls if str(call[1]) == url]
+    return [call for call in aioclient_mock.mock_calls if str(call[1]) == GEOFENCES_URL]
 
 
 async def test_default_install_sends_no_fence_request_and_has_no_entity_or_route(
@@ -209,7 +227,7 @@ async def test_default_install_sends_no_fence_request_and_has_no_entity_or_route
 @pytest.mark.parametrize(
     ("route", "count", "status"),
     [
-        pytest.param({"json": _fence_payload(count=2)}, "2", "ok", id="wrapper"),
+        pytest.param({"json": _fence_payload(count=2)}, "6", "ok", id="live-page"),
         pytest.param({"status": 404, "text": "not found"}, STATE_UNKNOWN, "unavailable", id="404"),
         pytest.param({"json": {"other": []}}, STATE_UNKNOWN, "unexpected_response", id="shape"),
     ],
@@ -226,7 +244,7 @@ async def test_real_client_reads_route_once_and_fence_failure_keeps_telemetry(
         ("/walk/my?page=1&pageSize=30", {"results": []}),
     ):
         aioclient_mock.get(f"{DEFAULT_API_BASE}{path}", json=payload)
-    aioclient_mock.get(f"{DEFAULT_API_BASE}{EXPERIMENTAL_GEOFENCES_PATH}", **route)
+    aioclient_mock.get(GEOFENCES_URL, **route)
 
     entry = await _setup(hass, **{CONF_ENABLE_FENCE_OUTLINES: True})
     await _refresh(hass, entry)
@@ -272,7 +290,7 @@ async def test_failed_reread_keeps_the_last_outlines(hass, fake_client, clock):
 
     outlines = _outlines(hass, entry)
     assert fake_client.fence_fetches == 2
-    assert outlines.state == "1"
+    assert outlines.state == "3"
     assert outlines.attributes["fetch_status"] == "unavailable"
     assert outlines.attributes["geojson"] == cached
 
@@ -284,14 +302,14 @@ async def test_outlines_stay_available_for_a_stale_collar_and_a_failed_poll(
     entry = await _setup(hass, **{CONF_ENABLE_FENCE_OUTLINES: True})
 
     assert hass.states.get(_entity_id(hass, "collar-1_current_fence")).state == STATE_UNKNOWN
-    assert _outlines(hass, entry).state == "1"
+    assert _outlines(hass, entry).state == "3"
 
     fake_client.state_error = HaloApiError("cloud outage")
     await _refresh(hass, entry)
 
     assert hass.states.get(_entity_id(hass, "collar-1_battery")).state == STATE_UNAVAILABLE
     outlines = _outlines(hass, entry)
-    assert outlines.state == "1"
+    assert outlines.state == "3"
     assert outlines.attributes["geojson"]["features"]
 
 
@@ -332,13 +350,13 @@ async def test_large_outlines_are_served_only_from_the_authenticated_view(
     hass, fake_client, clock, hass_client, hass_client_no_auth
 ):
     assert await async_setup_component(hass, "http", {})
-    large = fence_feature_collection(_fence_payload(count=10, points=_polygon(60)))
+    large = fence_feature_collection(_fence_payload(count=4, points=_polygon(60)))
     assert serialized_size_bytes(large) > INLINE_GEOJSON_MAX_BYTES
     fake_client.fences = large
     entry = await _setup(hass, **{CONF_ENABLE_FENCE_OUTLINES: True})
 
     outlines = _outlines(hass, entry)
-    assert outlines.state == "10"
+    assert outlines.state == "12"
     assert outlines.attributes["geojson"] is None
     assert outlines.attributes["geojson_truncated"] is True
     assert outlines.attributes["geojson_url"] == _url(entry.entry_id)
@@ -383,20 +401,24 @@ async def test_turning_the_option_off_reloads_and_stops_reads_and_the_view(
     await hass.async_block_till_done()
 
     assert fake_client.fence_fetches == 2
-    assert _outlines(hass, entry).state == "1"
+    assert _outlines(hass, entry).state == "3"
     assert (await client.get(_url(entry.entry_id))).status == 200
 
 
-async def test_diagnostics_report_counts_without_coordinates_or_fence_names(
+async def test_geojson_and_diagnostics_never_carry_ids_addresses_or_thumbnails(
     hass, fake_client, clock
 ):
     entry = await _setup(hass, **{CONF_ENABLE_FENCE_OUTLINES: True})
+
+    geojson = json.dumps(_outlines(hass, entry).attributes["geojson"])
+    for private in ("PRIVATE_FENCE_ID", "PRIVATE_PET_ID", "PRIVATE_CITY", "PRIVATE_THUMBNAIL"):
+        assert private not in geojson
 
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
 
     assert diagnostics["fence_outlines_enabled"] is True
     assert diagnostics["fence_outlines_status"] == "ok"
-    assert diagnostics["fence_outlines_feature_count"] == 1
+    assert diagnostics["fence_outlines_feature_count"] == 3
     serialized = json.dumps(diagnostics, default=str).lower()
-    for private in ("private_fence", "back yard", "40.123456", "75.654321", "polygon"):
+    for private in ("private", "back yard", "40.123456", "75.654321", "polygon"):
         assert private not in serialized

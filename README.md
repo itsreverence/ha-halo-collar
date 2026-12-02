@@ -147,9 +147,9 @@ If the status shows **Saved Recall state unreadable**, restart Home Assistant. I
 
 This option reads your fence shapes so a map card can draw them. It cannot change a fence.
 
-- **Unconfirmed route.** Halo's route for fence shapes has not been checked against a live response. Until it is, reads can fail, and the sensor's `fetch_status` attribute shows `unavailable`.
+- **Private route.** The integration reads `GET /geo-fence/my`, which Halo does not document. Its response shape was checked against a live account, but Halo can change it without notice. A failed read shows `unavailable` in the sensor's `fetch_status` attribute.
 - **Rare reads.** The integration reads fences at startup, then once an hour, or sooner when a dog's reported current fence changes. A failed read keeps the last good outlines.
-- **GeoJSON.** The **Fence outlines** sensor counts the outlines. Its `geojson` attribute holds an RFC 7946 FeatureCollection with one Polygon per fence zone and `name`, `enabled`, and `zone_type` properties. Above 12 KB, `geojson` is `null` and `geojson_truncated` is `true`. The authenticated `geojson_url`, `/api/halo_collar/<entry_id>/fences.geojson`, serves the full file at any size.
+- **GeoJSON.** The **Fence outlines** sensor counts the outlines. Its `geojson` attribute holds an RFC 7946 FeatureCollection with one Polygon per fence zone and `name`, `enabled`, and `zone_type` properties. Halo's zone types are `safe`, `warning`, and `danger`. Above 12 KB, `geojson` is `null` and `geojson_truncated` is `true`. The authenticated `geojson_url`, `/api/halo_collar/<entry_id>/fences.geojson`, serves the full file at any size.
 - **Privacy.** The recorder never stores `geojson`, and diagnostics report only counts. Anyone who can see the sensor can see where your fences are.
 - **Offline collars.** The sensor reads no collar telemetry, so it stays available while a collar is offline and **Current fence** reads unknown.
 

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import aiohttp
 
-from .fences import FenceFailure, fence_feature_collection
+from .fences import MAX_FENCES, FenceFailure, fence_feature_collection
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -28,10 +28,6 @@ REQUEST_TIMEOUT_SECONDS = 30
 OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS = 5
 OPTIONAL_WALK_HISTORY_TIMEOUT_SECONDS = 5
 OPTIONAL_GEOFENCES_TIMEOUT_SECONDS = 5
-# Unconfirmed route, awaiting a redacted live capture (#83). The Halo app reads fences
-# as MapDataDto.geoFencesInfo from IAccountDataApi.GetMapDataAsync, and the app
-# metadata does not name that route.
-EXPERIMENTAL_GEOFENCES_PATH = "/geofence/my"
 RECALL_WINDOW_TIMEOUT_SECONDS = 5
 # RunInstantCorrectionDto.CommandNumber is a signed 32-bit integer.
 HALO_RECALL_MAX_COMMAND_NUMBER = 2**31 - 1
@@ -409,7 +405,8 @@ class HaloApiClient:
         """Read fence outlines as GeoJSON. Only an auth failure raises."""
         try:
             async with asyncio.timeout(OPTIONAL_GEOFENCES_TIMEOUT_SECONDS):
-                payload = await self.async_get(EXPERIMENTAL_GEOFENCES_PATH)
+                # Verified on a live account. One page holds every fence the parser keeps.
+                payload = await self.async_get(f"/geo-fence/my?page=1&pageSize={MAX_FENCES}")
         except HaloAuthError:
             raise
         except (TimeoutError, HaloApiError):

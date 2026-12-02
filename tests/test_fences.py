@@ -31,14 +31,30 @@ SQUARE_RING = [[-75.0, 40.0], [-74.0, 40.0], [-74.0, 41.0], [-75.0, 41.0], [-75.
 
 
 def _fence(points=SQUARE, **fields):
+    """One fence as GET /geo-fence/my returns it, with the fields the parser must drop."""
     return {
+        "zones": [{"type": "safe", "locationPoints": points}],
+        "publicVisibilityType": "private",
+        "activityType": "home",
+        "isEnabled": True,
+        "description": None,
+        "petsSync": [{"petId": "PRIVATE_PET_ID", "status": "completed", "isAssigned": True}],
+        "created": "2026-01-01T00:00:00Z",
+        "address": {"publicPlaceName": None, "city": "PRIVATE_CITY"},
+        "thumbnailUrl": "https://storage.invalid/PRIVATE_THUMBNAIL.png",
         "id": "PRIVATE_FENCE_ID",
         "name": "Back yard",
-        "created": "2026-01-01T00:00:00Z",
-        "isEnabled": True,
-        "petsSync": [{"petId": "PRIVATE_PET_ID", "status": "synced"}],
-        "zones": [{"type": "outer", "locationPoints": points}],
         **fields,
+    }
+
+
+def _page(fences):
+    return {
+        "pageNumber": 1,
+        "pageSize": MAX_FENCES,
+        "totalNumberOfPages": 1,
+        "totalNumberOfItems": len(fences),
+        "results": fences,
     }
 
 
@@ -46,10 +62,12 @@ def _rings(collection):
     return [feature["geometry"]["coordinates"][0] for feature in collection["features"]]
 
 
-def test_wrapper_becomes_rfc7946_polygon_in_longitude_latitude_order():
-    collection = fence_feature_collection(
-        {"geoFencesToDisplay": [_fence()], "geoFencesTotalCount": 1}
-    )
+def test_each_live_zone_becomes_an_rfc7946_polygon_in_longitude_latitude_order():
+    zone_types = ("safe", "warning", "danger")
+    fence = _fence()
+    fence["zones"] = [{"type": zone_type, "locationPoints": SQUARE} for zone_type in zone_types]
+
+    collection = fence_feature_collection(_page([fence]))
 
     assert collection == {
         "type": "FeatureCollection",
@@ -57,8 +75,9 @@ def test_wrapper_becomes_rfc7946_polygon_in_longitude_latitude_order():
             {
                 "type": "Feature",
                 "geometry": {"type": "Polygon", "coordinates": [SQUARE_RING]},
-                "properties": {"name": "Back yard", "enabled": True, "zone_type": "outer"},
+                "properties": {"name": "Back yard", "enabled": True, "zone_type": zone_type},
             }
+            for zone_type in zone_types
         ],
     }
 
@@ -66,19 +85,15 @@ def test_wrapper_becomes_rfc7946_polygon_in_longitude_latitude_order():
 @pytest.mark.parametrize(
     "payload",
     [
-        pytest.param([_fence()], id="bare-list"),
-        pytest.param({"geoFencesInfo": {"geoFencesToDisplay": [_fence()]}}, id="map-data"),
+        None,
+        "fences",
+        42,
+        {},
+        [_fence()],
+        {"results": None},
+        {"results": {"zones": []}},
+        {"geoFencesToDisplay": [_fence()]},
     ],
-)
-def test_bare_list_and_map_data_shapes_match_the_wrapper(payload):
-    assert fence_feature_collection(payload) == fence_feature_collection(
-        {"geoFencesToDisplay": [_fence()]}
-    )
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [None, "fences", 42, {}, {"geoFencesToDisplay": {"zones": []}}, {"geoFencesInfo": []}],
 )
 def test_unrecognized_payload_is_none(payload):
     assert fence_feature_collection(payload) is None
@@ -86,20 +101,20 @@ def test_unrecognized_payload_is_none(payload):
 
 def test_recognized_payload_without_valid_zones_is_an_empty_collection():
     collection = fence_feature_collection(
-        {"geoFencesToDisplay": ["not-a-fence", {"zones": "none"}, _fence(points=[])]}
+        _page(["not-a-fence", {"zones": "none"}, _fence(points=[])])
     )
 
     assert collection == {"type": "FeatureCollection", "features": []}
 
 
 def test_closed_input_ring_is_not_closed_twice():
-    collection = fence_feature_collection([_fence(points=[*SQUARE, SQUARE[0]])])
+    collection = fence_feature_collection(_page([_fence(points=[*SQUARE, SQUARE[0]])]))
 
     assert _rings(collection) == [SQUARE_RING]
 
 
 def test_clockwise_ring_is_rewound_counterclockwise():
-    collection = fence_feature_collection([_fence(points=list(reversed(SQUARE)))])
+    collection = fence_feature_collection(_page([_fence(points=list(reversed(SQUARE)))]))
 
     ring = _rings(collection)[0]
     assert ring[0] == ring[-1]
@@ -126,9 +141,9 @@ def test_clockwise_ring_is_rewound_counterclockwise():
 )
 def test_one_invalid_vertex_drops_only_its_zone(bad_point):
     fence = _fence()
-    fence["zones"].append({"type": "inner", "locationPoints": [*SQUARE[:2], bad_point, SQUARE[3]]})
+    fence["zones"].append({"type": "danger", "locationPoints": [*SQUARE[:2], bad_point, SQUARE[3]]})
 
-    collection = fence_feature_collection([fence])
+    collection = fence_feature_collection(_page([fence]))
 
     assert _rings(collection) == [SQUARE_RING]
 
@@ -138,7 +153,7 @@ def test_one_invalid_vertex_drops_only_its_zone(bad_point):
     [SQUARE[:2], [SQUARE[0], SQUARE[1], SQUARE[0]], "not-a-list"],
 )
 def test_zone_needs_three_distinct_vertices(points):
-    assert fence_feature_collection([_fence(points=points)])["features"] == []
+    assert fence_feature_collection(_page([_fence(points=points)]))["features"] == []
 
 
 def test_integer_coordinates_and_boundary_values_are_valid():
@@ -148,14 +163,14 @@ def test_integer_coordinates_and_boundary_values_are_valid():
         {"latitude": 90, "longitude": 180},
     ]
 
-    ring = _rings(fence_feature_collection([_fence(points=points)]))[0]
+    ring = _rings(fence_feature_collection(_page([_fence(points=points)])))[0]
 
     assert ring == [[-180.0, -90.0], [180.0, -90.0], [180.0, 90.0], [-180.0, -90.0]]
     assert all(type(value) is float for vertex in ring for value in vertex)
 
 
 def test_fence_count_is_capped():
-    collection = fence_feature_collection([_fence() for _ in range(MAX_FENCES + 5)])
+    collection = fence_feature_collection(_page([_fence() for _ in range(MAX_FENCES + 5)]))
 
     assert len(collection["features"]) == MAX_FENCES
 
@@ -173,9 +188,9 @@ def _polygon(vertex_count):
 
 def test_oversized_zone_is_dropped_rather_than_truncated():
     fence = _fence(points=_polygon(MAX_ZONE_VERTICES))
-    fence["zones"].append({"type": "outer", "locationPoints": _polygon(MAX_ZONE_VERTICES + 1)})
+    fence["zones"].append({"type": "warning", "locationPoints": _polygon(MAX_ZONE_VERTICES + 1)})
 
-    rings = _rings(fence_feature_collection([fence]))
+    rings = _rings(fence_feature_collection(_page([fence])))
 
     assert [len(ring) for ring in rings] == [MAX_ZONE_VERTICES + 1]
 
@@ -185,30 +200,30 @@ def test_total_vertex_budget_stops_the_collection():
     fits = MAX_TOTAL_VERTICES // (zone_vertices + 1)
     fences = [_fence(points=_polygon(zone_vertices)) for _ in range(fits + 3)]
 
-    collection = fence_feature_collection(fences)
+    collection = fence_feature_collection(_page(fences))
 
     assert len(collection["features"]) == fits
     assert sum(len(ring) for ring in _rings(collection)) <= MAX_TOTAL_VERTICES
 
 
-def test_properties_keep_display_fields_and_never_identifiers():
+def test_properties_keep_display_fields_and_never_ids_addresses_or_thumbnails():
     fence = _fence(name="  Front yard  ", isEnabled=False, accountId="PRIVATE_ACCOUNT_ID")
     fence["zones"] = [
-        {"type": "  SafeZone ", "locationPoints": SQUARE, "id": "PRIVATE_ZONE_ID"},
+        {"type": "  Warning ", "locationPoints": SQUARE, "id": "PRIVATE_ZONE_ID"},
         {"type": 2, "locationPoints": SQUARE},
         {"type": True, "locationPoints": SQUARE},
         {"locationPoints": SQUARE},
     ]
     unnamed = _fence(name="   ", isEnabled="yes")
 
-    collection = fence_feature_collection({"geoFencesToDisplay": [fence, unnamed]})
+    collection = fence_feature_collection(_page([fence, unnamed]))
 
     assert [feature["properties"] for feature in collection["features"]] == [
-        {"name": "Front yard", "enabled": False, "zone_type": "safezone"},
+        {"name": "Front yard", "enabled": False, "zone_type": "warning"},
         {"name": "Front yard", "enabled": False, "zone_type": 2},
         {"name": "Front yard", "enabled": False},
         {"name": "Front yard", "enabled": False},
-        {"zone_type": "outer"},
+        {"zone_type": "safe"},
     ]
     serialized = json.dumps(collection)
     assert "PRIVATE" not in serialized
@@ -219,8 +234,8 @@ def test_serialized_size_counts_compact_utf8_bytes():
     empty = {"type": "FeatureCollection", "features": []}
     assert serialized_size_bytes(empty) == len('{"type":"FeatureCollection","features":[]}')
 
-    ascii_name = fence_feature_collection([_fence(name="Cafe")])
-    accented_name = fence_feature_collection([_fence(name="Café")])
+    ascii_name = fence_feature_collection(_page([_fence(name="Cafe")]))
+    accented_name = fence_feature_collection(_page([_fence(name="Café")]))
     assert serialized_size_bytes(accented_name) == serialized_size_bytes(ascii_name) + 1
 
 
@@ -244,7 +259,7 @@ def test_outlines_are_read_first_then_hourly_or_on_fence_change():
     keys = active_fence_keys([_pet()])
 
     assert outlines.due(keys, now=0)
-    outlines.record(fence_feature_collection([_fence()]), keys, now=0)
+    outlines.record(fence_feature_collection(_page([_fence()])), keys, now=0)
 
     assert not outlines.due(keys, now=FENCE_OUTLINES_REFRESH_INTERVAL - 1)
     assert outlines.due(keys, now=FENCE_OUTLINES_REFRESH_INTERVAL)
@@ -254,7 +269,7 @@ def test_outlines_are_read_first_then_hourly_or_on_fence_change():
 def test_failed_read_keeps_last_outlines_and_waits_like_a_success():
     outlines = FenceOutlines()
     keys = active_fence_keys([_pet()])
-    collection = fence_feature_collection([_fence()])
+    collection = fence_feature_collection(_page([_fence()]))
     outlines.record(collection, keys, now=0)
     assert outlines.status == "ok"
 
@@ -269,7 +284,9 @@ def test_failed_read_keeps_last_outlines_and_waits_like_a_success():
     assert outlines.status == "unexpected_response"
     assert outlines.feature_collection == collection
 
-    outlines.record(fence_feature_collection([]), keys, now=3 * FENCE_OUTLINES_REFRESH_INTERVAL)
+    outlines.record(
+        fence_feature_collection(_page([])), keys, now=3 * FENCE_OUTLINES_REFRESH_INTERVAL
+    )
     assert outlines.status == "empty"
     assert outlines.feature_collection == {"type": "FeatureCollection", "features": []}
 
@@ -322,14 +339,14 @@ def _client(session):
     )
 
 
-async def test_fetch_geofences_reads_one_path_without_redirects():
-    session = _Session(_Response(200, {"geoFencesToDisplay": [_fence()]}))
+async def test_fetch_geofences_reads_one_page_of_the_live_route_without_redirects():
+    session = _Session(_Response(200, _page([_fence()])))
 
     collection = await _client(session).async_fetch_geofences()
 
     assert _rings(collection) == [SQUARE_RING]
     assert session.requests == [
-        ("GET", f"https://api.example{halo_api.EXPERIMENTAL_GEOFENCES_PATH}", False)
+        ("GET", "https://api.example/geo-fence/my?page=1&pageSize=50", False)
     ]
 
 
@@ -354,7 +371,7 @@ async def test_fetch_geofences_reports_unrecognized_shape():
 
 async def test_fetch_geofences_has_its_own_total_budget(monkeypatch):
     monkeypatch.setattr(halo_api, "OPTIONAL_GEOFENCES_TIMEOUT_SECONDS", 0.01)
-    response = _Response(200, [_fence()], stall=True)
+    response = _Response(200, _page([_fence()]), stall=True)
 
     assert await _client(_Session(response)).async_fetch_geofences() == "unavailable"
     assert response.released

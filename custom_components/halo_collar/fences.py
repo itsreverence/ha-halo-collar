@@ -1,9 +1,9 @@
 """Experimental, read-only fence outlines as RFC 7946 GeoJSON.
 
-The wire shape comes from the Halo Android app's DTOs, not from a live response:
-GeoFencesInfoDto.geoFencesToDisplay holds FenceDto items, and each FenceDto.zones
-item holds locationPoints. The FenceZoneDto.type values are unconfirmed, so a zone
-type passes through as a lowercased string or an integer code.
+A live account answers GET /geo-fence/my with a paginated wrapper whose "results"
+list holds the fences. Each fence has "zones", and each zone has a "type" and
+"locationPoints". Live zone types are "safe", "warning", and "danger". Any other
+string type passes through lowercased, and an integer type passes through unchanged.
 """
 
 from __future__ import annotations
@@ -87,12 +87,8 @@ class FenceOutlines:
 
 
 def _fence_list(payload: Any) -> list[Any] | None:
-    """Accept a bare FenceDto list, a GeoFencesInfoDto, or a MapDataDto around one."""
-    if isinstance(payload, dict) and isinstance(payload.get("geoFencesInfo"), dict):
-        payload = payload["geoFencesInfo"]
-    if isinstance(payload, dict):
-        payload = payload.get("geoFencesToDisplay")
-    return payload if isinstance(payload, list) else None
+    results = payload.get("results") if isinstance(payload, dict) else None
+    return results if isinstance(results, list) else None
 
 
 def _features(fences: list[Any]) -> list[dict[str, Any]]:

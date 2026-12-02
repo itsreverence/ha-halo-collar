@@ -14,7 +14,7 @@ Home Assistant config entry (email, tokens, expiry, OAuth client settings; no pa
      -> synchronously submit validated token rotations to the config entry before continuing
      -> required GET /pet/my, /collar/my, /subscription/my
      -> optional GET /walk/my?page=1&pageSize=30, then /system/server-date-time
-     -> opt-in fence outlines: GET /geofence/my (unconfirmed route) at startup,
+     -> opt-in fence outlines: GET /geo-fence/my?page=1&pageSize=50 at startup,
         then hourly or when a reported current fence changes
      -> 30s request timeout; GET retries selected transient statuses and request failures
   -> DataUpdateCoordinator polls every 300 seconds (60-3600s via options flow)
@@ -53,11 +53,11 @@ History is optional enrichment, not live tracking. Unknown can mean no valid mat
 
 ### Fence outlines (experimental)
 
-The fence outline read is off by default. With the option off, the integration sends no fence request, creates no sensor, and its HTTP view answers 404. With it on, `HaloApiClient.async_fetch_geofences` sends an optional GET under a five-second total budget, retries included. An authentication failure raises. A timeout, any other `HaloApiError`, or an unrecognized payload returns a status, and the previous outlines stay cached. Every read, failed or not, restarts the hourly wait, so a wrong route is retried hourly, not on every poll.
+The fence outline read is off by default. With the option off, the integration sends no fence request, creates no sensor, and its HTTP view answers 404. With it on, `HaloApiClient.async_fetch_geofences` sends an optional GET under a five-second total budget, retries included. An authentication failure raises. A timeout, any other `HaloApiError`, or an unrecognized payload returns a status, and the previous outlines stay cached. Every read, failed or not, restarts the hourly wait, so a failing read is retried hourly, not on every poll.
 
-`fences.py` parses `GeoFencesInfoDto`, a bare `FenceDto` list, or a `MapDataDto` that wraps one. Each zone with at least three valid `locationPoints` becomes a closed, counterclockwise `[longitude, latitude]` Polygon. One invalid vertex drops its zone. The parser reads at most 50 fences, drops a zone with more than 500 points, and stops at 20,000 points in total. Feature properties carry only the fence name, the enabled flag, and the zone type, never fence, pet, or account IDs.
+The request asks for one page of 50 fences, the parser's fence cap. `fences.py` reads the fences from the `results` list of that paginated response. Each zone with at least three valid `locationPoints` becomes a closed, counterclockwise `[longitude, latitude]` Polygon. One invalid vertex drops its zone. The parser reads at most 50 fences, drops a zone with more than 500 points, and stops at 20,000 points in total. Feature properties carry only the fence name, the enabled flag, and the zone type, never fence, pet, or account IDs.
 
-The route and the `FenceZoneDto.type` values come from app metadata, not a live response. The app reads fences as `MapDataDto.geoFencesInfo` from `IAccountDataApi.GetMapDataAsync`, and the metadata does not name that route, so `EXPERIMENTAL_GEOFENCES_PATH` in `api.py` is a placeholder.
+The route and the response shape were checked against a live account with read-only GETs. Its zones had the types `safe`, `warning`, and `danger`. The parser lowercases any other string type and passes an integer type through unchanged, so a new Halo zone type still draws. Each fence also carries an `address` and a `thumbnailUrl`. The parser drops both, and the diagnostics redaction list masks both keys.
 
 ### Last reported activity
 

@@ -40,6 +40,7 @@ REDACT_KEYS = frozenset(
         "reportingcollarid",
         "currentgeofenceid",
         "iconurl",
+        "thumbnailurl",
         "url",
         "imei",
         "iccid",
