@@ -16,6 +16,7 @@ from custom_components.halo_collar.config_flow import HaloCollarConfigFlow
 from custom_components.halo_collar.const import (
     CONF_ALLOW_FENCE_DISABLE,
     CONF_ENABLE_FENCE_CONTROLS,
+    CONF_ENABLE_FENCE_OUTLINES,
     CONF_ENABLE_FIND_COLLAR,
     CONF_ENABLE_RECALL_WHISTLE,
     CONF_SCAN_INTERVAL,
@@ -80,6 +81,7 @@ def test_options_flow_opens_against_minimum_ha_api():
         CONF_ENABLE_FIND_COLLAR: False,
         CONF_ALLOW_FENCE_DISABLE: False,
         CONF_ENABLE_RECALL_WHISTLE: False,
+        CONF_ENABLE_FENCE_OUTLINES: False,
     }
 
 

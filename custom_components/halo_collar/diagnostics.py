@@ -29,6 +29,8 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict[str, Any]:
     stored = hass.data[DOMAIN][entry.entry_id]
     state = stored["coordinator"].data
     recall = existing_recall_owner(hass, entry)
+    outlines = stored["fence_outlines"]
+    feature_count = outlines.feature_count if outlines is not None else None
     return {
         "entry": {"data": redact(dict(entry.data)), "options": dict(entry.options)},
         "pets": redact(state.pets),
@@ -40,4 +42,8 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict[str, Any]:
         "recall_whistle_registration": (
             "not_loaded" if recall is None else registration_state_name(recall.registration)
         ),
+        # Counts only: outlines and fence names locate the household.
+        "fence_outlines_enabled": outlines is not None,
+        "fence_outlines_status": "disabled" if outlines is None else outlines.status,
+        "fence_outlines_feature_count": feature_count or 0,
     }
