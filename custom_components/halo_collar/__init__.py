@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import timedelta
+from time import monotonic
 from typing import Any, NamedTuple
 
 from .const import (
@@ -11,6 +12,7 @@ from .const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
     CONF_ENABLE_FENCE_CONTROLS,
+    CONF_ENABLE_FENCE_OUTLINES,
     CONF_ENABLE_FIND_COLLAR,
     CONF_ENABLE_RECALL_WHISTLE,
     CONF_EXPIRES_AT,
@@ -72,12 +74,14 @@ def _scan_interval(entry) -> timedelta:
     return timedelta(seconds=int(seconds))
 
 
-def _controls_signature(entry) -> tuple[bool, bool, bool, bool]:
+def _entity_signature(entry) -> tuple[bool, ...]:
+    """The options that add or remove entities. A change reloads the entry."""
     return (
         bool(entry.options.get(CONF_ENABLE_FENCE_CONTROLS, False)),
         bool(entry.options.get(CONF_ENABLE_FIND_COLLAR, False)),
         bool(entry.options.get(CONF_ALLOW_FENCE_DISABLE, False)),
         bool(entry.options.get(CONF_ENABLE_RECALL_WHISTLE, False)),
+        bool(entry.options.get(CONF_ENABLE_FENCE_OUTLINES, False)),
     )
 
 
@@ -89,6 +93,7 @@ async def async_setup_entry(hass, entry) -> bool:
     from homeassistant.util.ssl import client_context
 
     from .api import HaloApiClient, HaloApiError, HaloAuthError
+    from .fences import FenceOutlines, active_fence_keys
     from .recall import recall_wearers
     from .recall_runtime import recall_owner_for
     from .transport import HaloWriteTransport
@@ -120,9 +125,19 @@ async def async_setup_entry(hass, entry) -> bool:
             on_token_update=writer.persist,
         )
 
+        fence_outlines = (
+            FenceOutlines() if entry.options.get(CONF_ENABLE_FENCE_OUTLINES, False) else None
+        )
+
         async def _async_update():
             try:
                 state = await client.async_fetch_state()
+                if fence_outlines is not None:
+                    fence_keys = active_fence_keys(state.pets)
+                    now = monotonic()
+                    if fence_outlines.due(fence_keys, now):
+                        fetched = await client.async_fetch_geofences()
+                        fence_outlines.record(fetched, fence_keys, now)
             except HaloAuthError as err:
                 raise ConfigEntryAuthFailed(str(err)) from err
             except HaloApiError as err:
@@ -143,8 +158,13 @@ async def async_setup_entry(hass, entry) -> bool:
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
             "client": client,
             "coordinator": coordinator,
-            "controls_signature": _controls_signature(entry),
+            "entity_signature": _entity_signature(entry),
+            "fence_outlines": fence_outlines,
         }
+        if fence_outlines is not None:
+            from .http_views import async_register_fence_view
+
+            async_register_fence_view(hass)
         # Applied in place rather than via reload: the entry is also updated when
         # refreshed tokens are persisted, and a reload there would loop.
         entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
@@ -199,8 +219,7 @@ async def _async_entry_updated(hass, entry) -> None:
     if stored is None:
         return
     coordinator = stored["coordinator"]
-    controls_signature = _controls_signature(entry)
-    if controls_signature != stored["controls_signature"]:
+    if _entity_signature(entry) != stored["entity_signature"]:
         async_request_reload(hass, entry)
         return
     interval = _scan_interval(entry)

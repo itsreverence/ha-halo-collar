@@ -21,6 +21,7 @@ from .const import (
     CONF_CONFIRM_RECALL_REGISTRATION,
     CONF_EMAIL,
     CONF_ENABLE_FENCE_CONTROLS,
+    CONF_ENABLE_FENCE_OUTLINES,
     CONF_ENABLE_FIND_COLLAR,
     CONF_ENABLE_RECALL_WHISTLE,
     CONF_EXPIRES_AT,
@@ -34,6 +35,7 @@ from .const import (
     DEFAULT_CLIENT_ID,
     DEFAULT_CLIENT_SECRET,
     DEFAULT_ENABLE_FENCE_CONTROLS,
+    DEFAULT_ENABLE_FENCE_OUTLINES,
     DEFAULT_ENABLE_FIND_COLLAR,
     DEFAULT_ENABLE_RECALL_WHISTLE,
     DEFAULT_SCAN_INTERVAL_SECONDS,
@@ -277,6 +279,12 @@ class HaloCollarOptionsFlow(config_entries.OptionsFlow):
                         CONF_ENABLE_RECALL_WHISTLE,
                         default=options.get(
                             CONF_ENABLE_RECALL_WHISTLE, DEFAULT_ENABLE_RECALL_WHISTLE
+                        ),
+                    ): bool,
+                    vol.Required(
+                        CONF_ENABLE_FENCE_OUTLINES,
+                        default=options.get(
+                            CONF_ENABLE_FENCE_OUTLINES, DEFAULT_ENABLE_FENCE_OUTLINES
                         ),
                     ): bool,
                 }

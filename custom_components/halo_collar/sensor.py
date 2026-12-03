@@ -40,6 +40,7 @@ from .controls import (
     telemetry_stale_after,
 )
 from .entity import HaloDogEntity, HaloEntity
+from .fences import GEOJSON_URL, INLINE_GEOJSON_MAX_BYTES, FenceOutlines
 from .helpers import WalkSummary as _WalkSummary
 from .helpers import active_walk_distance as _active_walk_distance
 from .helpers import active_walk_duration as _active_walk_duration
@@ -261,7 +262,8 @@ SENSORS = (
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    runtime = hass.data[DOMAIN][entry.entry_id]
+    coordinator = runtime["coordinator"]
     entities: list[Entity] = [
         HaloSensor(coordinator, entry, collar, description)
         for collar in coordinator.data.collars
@@ -273,6 +275,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for description in WALK_SENSORS
     )
     entities.append(HaloSubscriptionSensor(coordinator, entry))
+    if runtime["fence_outlines"] is not None:
+        entities.append(HaloFenceOutlinesSensor(coordinator, entry, runtime["fence_outlines"]))
     actions = enabled_control_actions(entry.options)
     if actions:
         cooldowns = find_collar_cooldowns_for(hass.data[DOMAIN], entry.entry_id)
@@ -583,3 +587,46 @@ class HaloSubscriptionSensor(  # pyright: ignore[reportIncompatibleVariableOverr
     def _handle_coordinator_update(self) -> None:
         self._update_values()
         super()._handle_coordinator_update()
+
+
+class HaloFenceOutlinesSensor(  # pyright: ignore[reportIncompatibleVariableOverride]
+    CoordinatorEntity, SensorEntity
+):
+    """Count the cached fence outline features and expose them as GeoJSON.
+
+    It reads no collar telemetry, so it stays available while a collar is offline.
+    """
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "fence_outlines"
+    _unrecorded_attributes = frozenset({"geojson"})
+
+    def __init__(self, coordinator, entry, outlines: FenceOutlines) -> None:
+        super().__init__(coordinator)
+        self._outlines = outlines
+        self._attr_unique_id = f"{entry.entry_id}_fence_outlines"
+        self._geojson_url = GEOJSON_URL.format(entry_id=entry.entry_id)
+
+    @property
+    def suggested_object_id(self) -> str:
+        return "halo_fence_outlines"
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> int | None:
+        return self._outlines.feature_count
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        collection = self._outlines.feature_collection
+        truncated = collection is not None and self._outlines.size_bytes > INLINE_GEOJSON_MAX_BYTES
+        return {
+            "fetch_status": self._outlines.status,
+            "geojson_url": self._geojson_url,
+            "geojson_truncated": truncated,
+            "geojson": None if truncated else collection,
+        }
