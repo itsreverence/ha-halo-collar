@@ -19,7 +19,7 @@ description: Exhaustively check the guarded write transactions (fence mode, Find
 |---|---|---|
 | `coordinator_refresh` | `DataUpdateCoordinator.async_refresh` | ok (snapshot := provider truth, server clock sampled now), fail (`last_update_success=False`). Once the coordinator is shut down, the refresh returns at once without a gate and keeps the old snapshot and success flag, as Home Assistant's does after unload |
 | `token_refresh` | `HaloApiClient._async_token_request` (token starts expired or valid) | ok, fail (`HaloAuthError`) |
-| `configuration` | `HaloApiClient.async_get("/configuration")` (the real window parser runs) | ok (one-minute window), fail (`HaloApiError`) |
+| `configuration` | `HaloApiClient.async_get("/configuration")` (the real window parser runs). A read after the press's runtime was replaced is a violation | ok (one-minute window), fail (`HaloApiError`) |
 | `store` | the Recall state file's `async_save` | ok (durable copy replaced), fail (`RecallStorageError`) |
 | `put` / `post` | `HaloWriteTransport.request`, which calls `pre_dispatch()` with no await before the send, like the real one | fence: ok, timeout_after_apply, connect_error, http_500. find: ok, http_404, timeout, http_500. recall: ok, timeout_after_apply, http_500, expired. register: ok, timeout, http_500 |
 
@@ -46,7 +46,7 @@ Properties, checked in `Harness.on_dispatch`, `Harness.on_success`, `Harness.on_
 - **Liveness.** Every press finishes, the lock is released, and no dispatch phase is left running.
 - **P8 uncontested success.** On the schedule where every choice is index 0 (token valid, each gate released in order with its first outcome `ok`, no environment event, no cancellation), each press ends with its scenario's `uncontested` result. `success` means it returned normally after exactly one dispatch. `noop` means it returned normally with none, as for a second registration. `refused` means `HaloControlError` with no dispatch, as for a press inside the cooldown. `rejected` means `HaloControlError` after one dispatch, as for a desynchronized command number.
 
-Scenarios (`SCENARIOS`): `enable`, `disable`, `find`, `recall` (one press, budget 2), `find+find`, `recall+recall`, `recall-desync` (Halo five numbers ahead), `register`, `register+register` (budget 2), `disable+find`, `enable+find` (the second press waits on the lock while the entry unloads), `disable+enable`, `find+recall`, `disable+recall` (budget 1).
+Scenarios (`SCENARIOS`): `enable`, `disable`, `find`, `recall` (one press, budget 2), `find+find`, `recall+recall`, `recall-desync` (Halo five numbers ahead), `register`, `register+register` (budget 2), `disable+find`, `enable+find` and `find+recall` (the second press waits on the lock while the entry unloads), `disable+enable`, `disable+recall` (budget 1).
 
 ## Scope and limits
 
@@ -108,7 +108,7 @@ An `AssertionError` from `_check_encoding` can come from either side, because it
 
 | Check | Covers |
 |---|---|
-| P1 (runtime) | `controls.py`: `async_refresh_snapshot`, `async_preflight_refresh`, `ensure_live_runtime`, and the `ensure_live_runtime` call in each transaction's dispatch-boundary callback, including `RecallOwner.async_press`'s. `live_runtime_check` builds the real check from `hass.data`; the harness models it as `runtime_current` |
+| P1 (runtime) | `controls.py`: `async_refresh_snapshot`, `async_preflight_refresh`, `ensure_live_runtime`, and the `ensure_live_runtime` call in each transaction's dispatch-boundary callback, including `RecallOwner.async_press`'s. `RecallOwner.async_press` also calls `ensure_live_runtime` before it reads Halo's configuration, so a press that waited on the lock across a reload sends no request on the retired client. `live_runtime_check` builds the real check from `hass.data`; the harness models it as `runtime_current` |
 | P1, P2, P5 (fence) | `controls.py`: `async_set_fence_mode`, `_validate_options`, `_validate_snapshot`, `_is_confirmed`, `_async_dispatch_and_reconcile`, `control_stale_after`. `helpers.py`: `fence_disable_block_reason`, `is_online`, `pet_fences_enabled`, `has_active_walk`, `pet_for_collar`. `api.py`: `async_set_fences_enabled`, `_async_write_json`, `_async_refresh_if_needed`. Not explored: unknown fence mode. `World.fences_on` is always a bool, so the explorer never reaches the "Halo has not reported current fence mode" refusal. `tests/test_controls.py::test_direct_disable_call_fails_closed_after_fresh_read` covers it at the transaction level |
 | P1, P2, P4, P5 (find) | `controls.py`: `async_find_collar`, `_validate_find_options`, `_validate_find_snapshot`, `_ensure_find_cooldown_clear`, `find_collar_cooldown_remaining`, `_async_dispatch_find_and_refresh`. `helpers.py`: `subscription_feature_enabled`, `nested`. `api.py`: `async_find_collar`, `_async_put_no_content` |
 | P1, Body, P2, P4, P5, P9, P10, P11 (recall) | `recall.py`: `RecallOwner.async_press`, `classify_recall`, `_resolve`, `_server_clock`, `_advanced`, `RecallOwner.cooldown_remaining`, `RecallOwner._async_save`, `RecallOwner._async_raise_floor`, `_async_dispatch_and_settle`. `helpers.py`: `recall_command_support`, `active_walk_state`, `last_telemetry`, `parse_timestamp`. `api.py`: `async_get_recall_window`, `_parse_timespan`, `async_send_recall_whistle`, `_parse_recall_reply`, `_utc_wire_time`, `_RECALL_CORRECTION_TYPE`. Not explored: storage load failures and malformed saved state; `tests/test_recall.py` covers them, and `tests/test_recall_integration.py::test_unreadable_state_file_never_permits_a_registration` covers the real state file |
@@ -128,12 +128,12 @@ CI enforces both commands. The `tests` job runs the explorer, and the `control-m
 
 CI cannot tell whether the harness still models the code. A fake can drift from the real transport, or an oracle from the documented rule, while every mutant stays `CAUGHT`. The sync commit marks where a person last checked that.
 
-**Sync commit:** `b61031b65bf053404bf1cafd9824ecad7e603e46`. The harness and this record were last confirmed to describe the covered files at this commit.
+**Sync commit:** `a50605ae85df520078fa3d4e3a0c1190d88e577c`. The harness and this record were last confirmed to describe the covered files at this commit.
 
 To see whether model fidelity needs another review:
 
 ```bash
-git diff --stat b61031b65bf053404bf1cafd9824ecad7e603e46 -- custom_components/halo_collar/controls.py custom_components/halo_collar/recall.py custom_components/halo_collar/api.py custom_components/halo_collar/transport.py custom_components/halo_collar/helpers.py custom_components/halo_collar/entity.py custom_components/halo_collar/switch.py custom_components/halo_collar/button.py custom_components/halo_collar/const.py
+git diff --stat a50605ae85df520078fa3d4e3a0c1190d88e577c -- custom_components/halo_collar/controls.py custom_components/halo_collar/recall.py custom_components/halo_collar/api.py custom_components/halo_collar/transport.py custom_components/halo_collar/helpers.py custom_components/halo_collar/entity.py custom_components/halo_collar/switch.py custom_components/halo_collar/button.py custom_components/halo_collar/const.py
 ```
 
 If that diff is not empty, read it and confirm (or update) that the fakes, gates, oracles, and this coverage table still describe the code. Then move the sync commit forward.

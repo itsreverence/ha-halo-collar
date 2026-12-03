@@ -42,6 +42,16 @@
           "email": "Email",
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Halo Collar",
+        "description": "Change the OAuth client settings for the saved Halo account. Sign in with the saved email and your current password so Halo can check the new settings. Clear a field to use the built-in value. To use a different account, add a separate Halo Collar integration.",
+        "data": {
+          "email": "Email",
+          "password": "Password",
+          "client_id": "OAuth client ID (advanced)",
+          "client_secret": "OAuth client secret (advanced)"
+        }
       }
     },
     "error": {
@@ -59,7 +69,10 @@
       "already_configured": "This Halo account is already configured.",
       "reauth_successful": "Re-authentication was successful.",
       "reauth_account_unavailable": "The saved account is missing or inconsistent, or this integration was removed. No credentials were changed. See the [account recovery guide]({recovery_url}) before removing or adding an integration.",
-      "reauth_entry_changed": "The saved account or OAuth settings changed during sign-in, or this integration was removed. No sign-in credentials were saved. Restart reauthentication from the current integration. See the [account recovery guide]({recovery_url}) if the problem continues."
+      "reauth_entry_changed": "The saved account or OAuth settings changed during sign-in, or this integration was removed. No sign-in credentials were saved. Restart reauthentication from the current integration. See the [account recovery guide]({recovery_url}) if the problem continues.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "reconfigure_account_unavailable": "The saved account is missing or inconsistent, or this integration was removed. No settings were changed. See the [account recovery guide]({recovery_url}) before removing or adding an integration.",
+      "reconfigure_entry_changed": "The saved account or OAuth settings changed while Halo checked the new settings, or this integration was removed. No settings were saved. Start Reconfigure again from the current integration. See the [account recovery guide]({recovery_url}) if the problem continues."
     }
   },
   "options": {

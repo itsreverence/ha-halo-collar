@@ -121,8 +121,6 @@ def _sso_entry(**data) -> MockConfigEntry:
             CONF_ACCESS_TOKEN: "old-access",
             CONF_REFRESH_TOKEN: "old-refresh",
             CONF_EXPIRES_AT: 1.0,
-            CONF_CLIENT_ID: DEFAULT_CLIENT_ID,
-            CONF_CLIENT_SECRET: DEFAULT_CLIENT_SECRET,
             **data,
         },
         options={"enable_fence_controls": True},
@@ -174,8 +172,6 @@ async def test_sso_sign_in_creates_entry_bound_to_verified_identity(hass, signin
         CONF_SSO_ISSUER: ISSUER,
         CONF_SSO_SUBJECT: SUBJECT,
         **NEW_TOKENS,
-        CONF_CLIENT_ID: DEFAULT_CLIENT_ID,
-        CONF_CLIENT_SECRET: DEFAULT_CLIENT_SECRET,
         CONF_EMAIL: "owner@example.com",
     }
     factory.assert_called_once_with(hass, DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET)
@@ -312,8 +308,12 @@ async def test_verified_email_of_a_password_entry_blocks_a_duplicate(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1 + created
 
 
-async def test_sso_reauth_same_account_replaces_only_tokens(hass, signing_key):
-    entry = _sso_entry()
+@pytest.mark.parametrize(
+    "oauth",
+    [{}, {CONF_CLIENT_ID: DEFAULT_CLIENT_ID, CONF_CLIENT_SECRET: DEFAULT_CLIENT_SECRET}],
+)
+async def test_sso_reauth_same_account_replaces_only_tokens(hass, signing_key, oauth):
+    entry = _sso_entry(**oauth)
     entry.add_to_hass(hass)
     original = dict(entry.data)
     form = await _start_sso_reauth(hass, entry)
@@ -391,6 +391,24 @@ async def test_sso_reauth_aborts_an_inconsistent_entry(hass, data, unique_id):
     factory.assert_not_called()
 
 
+@pytest.mark.parametrize("data", [{}, {CONF_EMAIL: "owner@example.com"}])
+async def test_reconfigure_is_unavailable_for_an_sso_entry(hass, data):
+    entry = _sso_entry(**data)
+    entry.add_to_hass(hass)
+    before = dict(entry.data)
+
+    with patch("custom_components.halo_collar.config_flow._client") as factory:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_account_unavailable"
+    assert dict(entry.data) == before
+    factory.assert_not_called()
+
+
 @pytest.mark.parametrize("change", ["remove", "subject", "client_id", "unique_id", "method"])
 async def test_sso_reauth_discards_tokens_if_the_entry_changes_during_sign_in(
     hass, signing_key, change
@@ -459,6 +477,6 @@ async def test_diagnostics_redact_the_sso_subject():
     data = diagnostics["entry"]["data"]
     assert data[CONF_SSO_SUBJECT] == REDACTED
     assert data[CONF_SSO_ISSUER] == ISSUER
-    for key in (CONF_ACCESS_TOKEN, CONF_REFRESH_TOKEN, CONF_CLIENT_SECRET, CONF_EMAIL):
+    for key in (CONF_ACCESS_TOKEN, CONF_REFRESH_TOKEN, CONF_EMAIL):
         assert data[key] == REDACTED
     assert SUBJECT not in json.dumps(diagnostics)

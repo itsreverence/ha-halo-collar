@@ -50,7 +50,7 @@ _PATH_ID_PATTERN = re.compile(r"[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}")
 WALK_HISTORY_PAGE_SIZE = 30
 # Halo rejects API calls from app versions below its server-enforced Android floor.
 # Keep this aligned with a publicly released official Android app version.
-HALO_ANDROID_CLIENT_VERSION = "2.13.0"
+HALO_ANDROID_CLIENT_VERSION = "2.19.0"
 _CLIENT_VERSION_PATTERN = re.compile(r"\d{1,5}(?:\.\d{1,5}){2,3}")
 # Transient statuses worth retrying; anything else surfaces immediately.
 RETRYABLE_STATUS = (429, 500, 502, 503, 504)
@@ -373,16 +373,6 @@ class HaloApiClient:
         pets = [_normalize_pet(pet) for pet in pets]
         collars = [_normalize_collar(collar) for collar in collars]
 
-        server_time = None
-        server_time_requested_at = monotonic()
-        try:
-            async with asyncio.timeout(OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS):
-                server_time = await self.async_get("/system/server-date-time")
-        except HaloAuthError:
-            raise
-        except (TimeoutError, HaloApiError):
-            _LOGGER.warning("Halo server time was unavailable; continuing without server time")
-
         walks: list[dict[str, Any]] = []
         walk_history_status = "ok"
         try:
@@ -404,6 +394,16 @@ class HaloApiClient:
                 ]
             else:
                 walk_history_status = "unexpected_response"
+
+        server_time = None
+        server_time_requested_at = monotonic()
+        try:
+            async with asyncio.timeout(OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS):
+                server_time = await self.async_get("/system/server-date-time")
+        except HaloAuthError:
+            raise
+        except (TimeoutError, HaloApiError):
+            _LOGGER.warning("Halo server time was unavailable; continuing without server time")
         has_server_time = isinstance(server_time, str)
         return HaloState(
             pets=pets,

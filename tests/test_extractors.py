@@ -730,6 +730,12 @@ def test_redact_masks_nested_reporting_collar_id_but_keeps_report_time():
     assert manifest == {"reportingCollarId": REDACTED, "timestamp": "2026-07-06T11:00:00Z"}
 
 
+def test_redact_masks_pet_and_collar_ids():
+    payload = {"petId": "fake-pet-id", "collarId": "fake-collar-id", "status": "ok"}
+
+    assert redact(payload) == {"petId": REDACTED, "collarId": REDACTED, "status": "ok"}
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -803,6 +809,89 @@ def test_redact_matches_camel_case_and_hyphenated_credential_keys():
     assert result["phoneNumber"] == REDACTED
     assert result["scanInterval"] == 300
     assert result[42] == "non-string key"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # camelCase
+        "nextFenceId",
+        "backupAccessToken",
+        "ownerEmail",
+        "homeCoordinates",
+        "collarPhotoUrl",
+        "secondarySerialNumber",
+        "dogName",
+        "customSecret",
+        "deviceUuid",
+        "streetAddress",
+        "wifiSsid",
+        "bleMacAddress",
+        "apiKey",
+        "passphrase",
+        "zipCode",
+        # PascalCase
+        "OwnerPhone",
+        "HomeLatLng",
+        # Acronyms
+        "userID",
+        "petIDs",
+        "authURL",
+        "refreshJWT",
+        "OAuthToken",
+        # snake_case and kebab-case
+        "session_cookie",
+        "signing_key",
+        "home-city",
+        "postal-code",
+        "SECONDARY_IMEI",
+    ],
+)
+def test_redact_masks_unlisted_sensitive_keys_by_their_words(key):
+    assert redact({key: "fake-private-value"}) == {key: REDACTED}
+
+
+def test_redact_masks_sensitive_containers_without_reading_their_keys():
+    payload = {
+        "lastKnownLocation": {"accuracy": 5, "source": "gps"},
+        "homeAddress": {"line1": "123 Fake St", "region": "XX"},
+        "fenceCoordinates": [[42.0, -83.0], [42.1, -83.1]],
+    }
+
+    assert redact(payload) == dict.fromkeys(payload, REDACTED)
+
+
+def test_redact_keeps_telemetry_whose_keys_only_contain_sensitive_letters():
+    payload = {
+        "valid": True,
+        "idType": "pet",
+        "isGpsCalibrationRequired": False,
+        "isCompassCalibrationRequired": True,
+        "firmware": {"version": "1.2.3", "features": ["correctionMethodsWithIdAndExpiration"]},
+        "telemetry": {
+            "manifest": {"timestamp": "2026-07-06T11:00:00Z"},
+            "currentAdapter": "wifi",
+            "chargingStatus": "charging",
+            "safetyStatus": "safe",
+            "activityType": 1,
+            "secondsToNextTelemetry": 300,
+        },
+        "issues": {"wifi": {"moduleFailureIssueStatus": "noIssue"}},
+        "accessLevel": "basic",
+        "isEnabled": True,
+        "isFencesSynchronized": True,
+        "fencesOn": True,
+    }
+
+    assert redact(payload) == payload
+
+
+def test_redact_applies_word_rules_alongside_custom_exact_keys():
+    payload = {"region": "XX", "accessToken": "fake-access-token", "status": "ok"}
+
+    result = redact(payload, keys=frozenset({"region"}))
+
+    assert result == {"region": REDACTED, "accessToken": REDACTED, "status": "ok"}
 
 
 def test_icon_translations_target_existing_entity_translation_keys():

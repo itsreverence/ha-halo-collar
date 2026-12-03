@@ -28,7 +28,7 @@ The integration is **telemetry-only by default**. Each collar has:
 - A device tracker with provider GPS coordinates. When Halo reports indoors and Wi-Fi, the tracker reports `home`. This does not verify the Wi-Fi network or physical home location, and it does not replace the map coordinates.
 - Battery, connectivity, location, fence, calibration, firmware, and diagnostic-status sensors, plus a **Fence breach event** for automations.
 - Provider daily/current-period activity metrics and cloud-polled active-walk duration and distance. Durations display in minutes on new installs. Existing installs keep seconds until you pick another unit in the entity's settings. Goal attributes keep Halo's units (seconds or meters), and `progress_percent` is unitless.
-- **Last reported activity** shows Halo's latest classification, such as walking or resting. Activity, safety status, current fence, active walk, and fence breach read unknown while **Connectivity** is off, so an old report never looks current. Battery, location, and other readings keep their last values.
+- **Last reported activity** shows Halo's latest classification, such as walking or resting. Activity, safety status, current fence, active walk, and fence breach read unknown while **Connectivity** is off, so an old report never looks current. The **Fence breach event** fires only for a new breach in a fresh report. Battery, location, and other readings keep their last values.
 - Recent-walk sensors for the newest matching completed walk in the first 30 records returned by Halo. These are supplemental history, not live tracking. Unknown can mean no valid match in that window or an optional history request failure.
 
 The activity labels come from the Halo app. A live response confirmed the field and its integer codes. The label meanings have not been checked against observed behavior yet.
@@ -76,7 +76,7 @@ Halo Collar is included in the [HACS default catalog](https://github.com/hacs/de
 3. Choose **Email and password**, then enter the **email** and **password** for your Halo account. If your account has no password, for example because it uses Sign in with Apple, follow [Browser sign-in](#browser-sign-in-experimental) instead.
 4. Submit. The integration signs in, discovers your collars, and creates the entities.
 
-The advanced OAuth client fields use the official app's defaults. You can override them during initial setup. Reauthentication and options cannot replace saved OAuth settings. For an existing entry with authentication trouble, follow [Recover authentication](SUPPORT.md#recover-authentication).
+The advanced OAuth client fields use the official app's defaults. You can override them during initial setup, or later with **Reconfigure** on the integration entry. The integration saves only values that differ from the defaults. For an existing entry with authentication trouble, follow [Recover authentication](SUPPORT.md#recover-authentication).
 
 Home Assistant stores tokens, expiry, normalized email, and OAuth client settings, but never your password. It refreshes access tokens automatically and prompts for same-account reauthentication when needed. See [Authentication](docs/ARCHITECTURE.md#authentication) for the password-grant flow and persistence details.
 
@@ -89,7 +89,7 @@ Halo's web sign-in sends its result only to the Halo mobile app, at a `haloapp:/
 3. In the new tab, open the browser's developer tools, then sign in.
 4. Copy the `haloapp://callback?code=...` address that the browser fails to open, and paste it into Home Assistant within a few minutes.
 
-Home Assistant redeems the code once and verifies Halo's signed ID token before it saves anything. It stores the tokens, Halo's account identifier from the ID token, and the email only when Halo marks it verified. The credentials you sign in with never reach Home Assistant. Reauthentication repeats these steps and accepts only the saved account. This sign-in method has not yet been tested against a live Halo account, and neither have physical controls on an account added this way.
+Home Assistant redeems the code once and verifies Halo's signed ID token before it saves anything. It stores the tokens, Halo's account identifier from the ID token, and the email only when Halo marks it verified. The credentials you sign in with never reach Home Assistant. Reauthentication repeats these steps and accepts only the saved account. **Reconfigure** is not available for these integrations. This sign-in method has not yet been tested against a live Halo account, and neither have physical controls on an account added this way.
 
 ### Confirm it is working
 
