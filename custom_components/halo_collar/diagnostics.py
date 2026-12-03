@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .const import DOMAIN
+from .const import CONF_CLIENT_ID, DOMAIN
 from .helpers import redact
 from .recall import registration_state_name
 from .recall_runtime import existing_recall_owner
@@ -31,8 +31,12 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict[str, Any]:
     recall = existing_recall_owner(hass, entry)
     outlines = stored["fence_outlines"]
     feature_count = outlines.feature_count if outlines is not None else None
+    data = redact(dict(entry.data))
+    if CONF_CLIENT_ID in entry.data:
+        # The app-level OAuth client ID is public; it shows whether the default client is in use.
+        data[CONF_CLIENT_ID] = entry.data[CONF_CLIENT_ID]
     return {
-        "entry": {"data": redact(dict(entry.data)), "options": dict(entry.options)},
+        "entry": {"data": data, "options": dict(entry.options)},
         "pets": redact(state.pets),
         "collars": redact(state.collars),
         "subscription": redact(state.subscription),

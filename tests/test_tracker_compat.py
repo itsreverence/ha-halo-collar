@@ -21,6 +21,8 @@ from custom_components.halo_collar.const import (
     CONF_ENABLE_RECALL_WHISTLE,
     CONF_SCAN_INTERVAL,
     CONF_STALE_AFTER,
+    DEFAULT_CLIENT_ID,
+    DEFAULT_CLIENT_SECRET,
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DEFAULT_STALE_AFTER_SECONDS,
 )
@@ -180,6 +182,78 @@ async def test_successful_reauth_uses_minimum_public_flow_api(tmp_path, same_cre
     assert result["type"] == "abort"
     assert result["reason"] == "reauth_successful"
     entry.async_cancel_retry_setup.assert_called_once_with()
+    await hass.async_block_till_done()
+    hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
+    assert hass.data["halo_collar"]["_reload_requests"] == {}
+
+
+async def test_successful_reconfigure_uses_minimum_public_flow_api(tmp_path):
+    from homeassistant.core import HomeAssistant
+
+    entry = SimpleNamespace(
+        entry_id="entry-1",
+        unique_id="owner@example.com",
+        title="Halo Collar",
+        data={
+            "email": "owner@example.com",
+            "access_token": "access",
+            "refresh_token": "refresh",
+            "expires_at": 100.0,
+            "client_id": DEFAULT_CLIENT_ID,
+            "client_secret": "synthetic-secret",
+            "unrelated": "preserved",
+        },
+        async_cancel_retry_setup=Mock(),
+    )
+    snapshot = {"access_token": "new-access", "refresh_token": "new-refresh", "expires_at": 200.0}
+    client = SimpleNamespace(async_login=AsyncMock(), token_snapshot=snapshot)
+    flow = HaloCollarConfigFlow()
+    hass = HomeAssistant(str(tmp_path))
+    result = None
+    expected = {
+        "email": "owner@example.com",
+        **snapshot,
+        "client_id": "custom-client",
+        "unrelated": "preserved",
+    }
+
+    def update(current, *, data):
+        assert current is entry
+        entry.data = data
+        return True
+
+    async def reload(entry_id):
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data == expected
+        return True
+
+    hass.config_entries = SimpleNamespace(
+        async_get_entry=lambda entry_id: entry,
+        async_get_known_entry=lambda entry_id: entry,
+        flow=SimpleNamespace(async_progress_by_handler=lambda *args, **kwargs: []),
+        async_update_entry=Mock(side_effect=update),
+        async_reload=AsyncMock(side_effect=reload),
+    )
+    flow.hass = hass
+    flow.context = {"entry_id": entry.entry_id, "source": "reconfigure"}
+    form = await flow.async_step_reconfigure()
+    assert form["step_id"] == "reconfigure"
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in form["data_schema"].schema
+        if key.schema in ("client_id", "client_secret")
+    } == {"client_id": DEFAULT_CLIENT_ID, "client_secret": "synthetic-secret"}
+    with patch("custom_components.halo_collar.config_flow._client", return_value=client) as factory:
+        result = await flow.async_step_reconfigure(
+            {
+                "email": " Owner@Example.COM ",
+                "password": "synthetic-password",
+                "client_id": "custom-client",
+            }
+        )
+    assert result["type"] == "abort"
+    assert result["reason"] == "reconfigure_successful"
+    factory.assert_called_once_with(hass, "custom-client", DEFAULT_CLIENT_SECRET)
     await hass.async_block_till_done()
     hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
     assert hass.data["halo_collar"]["_reload_requests"] == {}

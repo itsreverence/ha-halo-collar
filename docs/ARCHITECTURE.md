@@ -67,7 +67,7 @@ The code map comes from the Halo app. A live cloud response confirmed the field 
 
 ## Authentication
 
-The config flow collects the user's Halo email and password and exchanges them for OAuth tokens via the password grant. The bundled `client_id`/`client_secret` are static, app-level credentials extracted from the official Halo app (shared by all installs, not user data); users can override them in the advanced fields during initial setup. Reauthentication uses the saved OAuth settings and exposes only email and password. Options cannot change OAuth settings. See [account recovery](../SUPPORT.md#recover-authentication) for existing-entry precautions.
+The config flow collects the user's Halo email and password and exchanges them for OAuth tokens via the password grant. The bundled `client_id`/`client_secret` are static, app-level credentials extracted from the official Halo app (shared by all installs, not user data); users can override them in the advanced fields during initial setup or with Reconfigure. The entry saves only values that differ from the bundled ones, so an entry without overrides uses the bundled values of the installed version. Reauthentication uses the saved OAuth settings and exposes only email and password. Options cannot change OAuth settings. See [account recovery](../SUPPORT.md#recover-authentication) for existing-entry precautions.
 
 ### Token persistence
 
@@ -86,7 +86,9 @@ The repository must not contain real user access/refresh tokens, account credent
 1. Normalize the saved email by trimming whitespace and lowercasing. Any stored unique ID must agree. Legacy entries without a unique ID use the saved email without backfilling the ID.
 2. Abort before login if saved identity is missing or conflicting. Reject a different submitted account with an email field error before constructing a client.
 3. Resolve the live entry at submission, then recheck saved identity and effective OAuth settings after login.
-4. Merge validated credential fields into current entry data, preserving unrelated concurrent data and options. Runtime token persistence separately checks saved credential lineage and client lifetime.
+4. Merge validated credential fields into current entry data, preserving unrelated concurrent data and options. Replace the saved OAuth fields with only the values that differ from the bundled ones. Runtime token persistence separately checks saved credential lineage and client lifetime.
+
+Reconfigure runs the same steps with the same abort rules. It also reads OAuth client settings from its form and signs in with them, so Halo checks them before they are saved.
 
 Successful reauth updates the entry, requests a reload, and returns its successful
 abort before reload dispatch. It uses public APIs available in Home Assistant
@@ -177,7 +179,7 @@ same entity IDs.
 ## Privacy boundary
 
 Config-entry diagnostics recursively redact generic provider IDs, names,
-serials, hardware UUIDs, reporting-collar and current-fence IDs, signed pet icon and report URLs, coordinates, credentials, and account fields. Diagnostics report only the Recall registration state name; the mobile ID, collar serials, and command numbers stay in the private Recall file. Stable collar IDs and
+serials, hardware UUIDs, reporting-collar and current-fence IDs, signed pet icon and report URLs, coordinates, credentials, and account fields. Redaction also matches the words in a key, so a new field such as `ownerEmail`, `nextFenceId`, or `homeCoordinates` is redacted without a list update. The public app-level OAuth `client_id` stays readable. Diagnostics report only the Recall registration state name; the mobile ID, collar serials, and command numbers stay in the private Recall file. Stable collar IDs and
 the local display name remain in Home Assistant's private device/entity
 registries because they provide durable identity and usable household labels;
 those local registries and backups must be protected as household data and are

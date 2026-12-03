@@ -29,10 +29,10 @@ Tests that require Home Assistant skip when it is absent.
 
 ### Pinned Home Assistant contract
 
-Run the full Home Assistant 2026.11.1 contract separately so its dependency graph
+Run the full Home Assistant 2026.12.0 contract separately so its dependency graph
 stays out of the project lockfile. This target advances when maintainers update
 `requirements_test_ha_stable.txt`, not whenever Home Assistant releases a version.
-The requirements pin the official `pytest-homeassistant==2026.11.1` harness,
+The requirements pin the official `pytest-homeassistant==2026.12.0` harness,
 whose version matches the Home Assistant release it installs, and
 `voluptuous-serialize==2.7.0`:
 
@@ -65,8 +65,9 @@ This lane verifies tracker import, indoor Home state, options-flow startup, and
 control-status readability and listener isolation through real entity writes.
 It also writes and refreshes reported-activity and every recent-walk sensor,
 including enum metadata, unknown, unavailable, and cached stale values.
-Reauthentication checks call installed ConfigFlow methods and the Home Assistant
-task scheduler with synthetic entry, storage, login, and reload boundaries.
+Reauthentication and reconfigure checks call installed ConfigFlow methods and the
+Home Assistant task scheduler with synthetic entry, storage, login, and reload
+boundaries.
 Worker-cleanup tests also use synthetic config-entry boundaries.
 
 ### Coverage limits

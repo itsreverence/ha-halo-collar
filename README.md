@@ -76,7 +76,7 @@ Halo Collar is included in the [HACS default catalog](https://github.com/hacs/de
 3. Enter the **email** and **password** for your Halo account.
 4. Submit. The integration signs in, discovers your collars, and creates the entities.
 
-The advanced OAuth client fields use the official app's defaults. You can override them during initial setup. Reauthentication and options cannot replace saved OAuth settings. For an existing entry with authentication trouble, follow [Recover authentication](SUPPORT.md#recover-authentication).
+The advanced OAuth client fields use the official app's defaults. You can override them during initial setup, or later with **Reconfigure** on the integration entry. The integration saves only values that differ from the defaults. For an existing entry with authentication trouble, follow [Recover authentication](SUPPORT.md#recover-authentication).
 
 Home Assistant stores tokens, expiry, normalized email, and OAuth client settings, but never your password. It refreshes access tokens automatically and prompts for same-account reauthentication when needed. See [Authentication](docs/ARCHITECTURE.md#authentication) for the password-grant flow and persistence details.
 

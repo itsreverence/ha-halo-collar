@@ -21,6 +21,7 @@ from .const import (
     DEFAULT_API_BASE,
     DEFAULT_AUTH_BASE,
     DEFAULT_CLIENT_ID,
+    DEFAULT_CLIENT_SECRET,
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DOMAIN,
     PLATFORMS,
@@ -102,6 +103,7 @@ async def async_setup_entry(hass, entry) -> bool:
     _absorb_reload_requests(hass, entry.entry_id)
     data = dict(entry.data)
     credentials = _credentials(data)
+    client_id, client_secret = oauth_client_settings(data)
     writer = _TokenWriter(hass, entry, credentials)
     setup_complete = False
     try:
@@ -111,8 +113,8 @@ async def async_setup_entry(hass, entry) -> bool:
             access_token=credentials.access_token,
             refresh_token=credentials.refresh_token,
             expires_at=credentials.expires_at,
-            client_id=data.get(CONF_CLIENT_ID, DEFAULT_CLIENT_ID),
-            client_secret=data.get(CONF_CLIENT_SECRET, ""),
+            client_id=client_id,
+            client_secret=client_secret,
             api_base=DEFAULT_API_BASE,
             auth_base=DEFAULT_AUTH_BASE,
             write_transport=HaloWriteTransport(
@@ -226,6 +228,14 @@ async def _async_entry_updated(hass, entry) -> None:
     # Entities read options (e.g. staleness threshold) at evaluation time; push a
     # state refresh so option changes apply without waiting for the next poll.
     coordinator.async_update_listeners()
+
+
+def oauth_client_settings(data: Mapping[str, Any]) -> tuple[str, str]:
+    """Return the OAuth client ID and secret, using the built-in value for each blank one."""
+    return (
+        data.get(CONF_CLIENT_ID) or DEFAULT_CLIENT_ID,
+        data.get(CONF_CLIENT_SECRET) or DEFAULT_CLIENT_SECRET,
+    )
 
 
 class _Credentials(NamedTuple):

@@ -50,7 +50,7 @@ _PATH_ID_PATTERN = re.compile(r"[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}")
 WALK_HISTORY_PAGE_SIZE = 30
 # Halo rejects API calls from app versions below its server-enforced Android floor.
 # Keep this aligned with a publicly released official Android app version.
-HALO_ANDROID_CLIENT_VERSION = "2.13.0"
+HALO_ANDROID_CLIENT_VERSION = "2.19.0"
 _CLIENT_VERSION_PATTERN = re.compile(r"\d{1,5}(?:\.\d{1,5}){2,3}")
 # Transient statuses worth retrying; anything else surfaces immediately.
 RETRYABLE_STATUS = (429, 500, 502, 503, 504)
