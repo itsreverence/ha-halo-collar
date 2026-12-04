@@ -58,7 +58,7 @@ uv run --isolated --python 3.12.7 \
   --with pytest==8.3.3 --with pytest-asyncio==0.24.0 \
   pytest -q \
   tests/test_tracker_compat.py tests/test_api_transport.py tests/test_status_compat.py \
-  tests/test_telemetry_compat.py
+  tests/test_telemetry_compat.py tests/test_oidc.py
 ```
 
 This lane verifies tracker import, indoor Home state, options-flow startup, and
@@ -69,6 +69,8 @@ Reauthentication and reconfigure checks call installed ConfigFlow methods and th
 Home Assistant task scheduler with synthetic entry, storage, login, and reload
 boundaries.
 Worker-cleanup tests also use synthetic config-entry boundaries.
+The browser sign-in tests verify ID tokens with the PyJWT and cryptography
+versions that Home Assistant 2024.12.0 ships.
 
 ### Coverage limits
 

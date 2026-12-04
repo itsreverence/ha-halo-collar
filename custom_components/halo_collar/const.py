@@ -7,6 +7,12 @@ CONF_REFRESH_TOKEN = "refresh_token"
 CONF_EXPIRES_AT = "expires_at"
 CONF_CLIENT_ID = "client_id"
 CONF_CLIENT_SECRET = "client_secret"
+# Entries without CONF_AUTH_METHOD use the password grant.
+CONF_AUTH_METHOD = "auth_method"
+AUTH_METHOD_SSO_PKCE = "sso_pkce"
+CONF_SSO_ISSUER = "sso_issuer"
+CONF_SSO_SUBJECT = "sso_subject"
+CONF_CALLBACK_URL = "callback_url"
 
 # Public OAuth client details extracted from the official Halo mobile app.
 # These are static, app-level (not user) credentials shared by every install and

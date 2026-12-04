@@ -57,7 +57,20 @@ The code map comes from the Halo app. A live cloud response confirmed the field 
 
 ## Authentication
 
-The config flow collects the user's Halo email and password and exchanges them for OAuth tokens via the password grant. The bundled `client_id`/`client_secret` are static, app-level credentials extracted from the official Halo app (shared by all installs, not user data); users can override them in the advanced fields during initial setup or with Reconfigure. The entry saves only values that differ from the bundled ones, so an entry without overrides uses the bundled values of the installed version. Reauthentication uses the saved OAuth settings and exposes only email and password. Options cannot change OAuth settings. See [account recovery](../SUPPORT.md#recover-authentication) for existing-entry precautions.
+The config flow first asks how the user signs in. The password path collects the user's Halo email and password and exchanges them for OAuth tokens via the password grant. The bundled `client_id`/`client_secret` are static, app-level credentials extracted from the official Halo app (shared by all installs, not user data); users can override them in the advanced fields during password setup or with Reconfigure. The entry saves only values that differ from the bundled ones, so an entry without overrides uses the bundled values of the installed version. Reauthentication uses the saved OAuth settings and exposes only email and password. Options cannot change OAuth settings. See [account recovery](../SUPPORT.md#recover-authentication) for existing-entry precautions.
+
+### Browser sign-in (experimental)
+
+Accounts without a password, such as Sign in with Apple accounts, use the authorization-code grant with PKCE (S256) from `oidc.py`. Halo registers only `haloapp://callback` as a redirect URI for the bundled mobile client, so the user pastes that callback address into the config flow.
+
+1. The flow creates one sign-in page with a new `state`, `nonce`, and PKCE verifier. They live only on the flow object, never in the entry or logs.
+2. The pasted address must be exactly `haloapp://callback` with a query, no fragment, no repeated parameters, and the page's `state`. A provider `error` is reported without its text.
+3. The flow drops the sign-in page before it redeems the code, so each page is redeemed at most once. Any later failure shows a new page.
+4. The client reads `/.well-known/openid-configuration`, requires `issuer` to equal the auth base, and fetches `jwks_uri` only from that same HTTPS origin. Neither request follows redirects, and each document is capped at 64 KiB.
+5. PyJWT verifies the RS256 signature with the one key whose `kid` matches. The token must carry `iss`, `sub`, `aud`, `exp`, `iat`, and the page's `nonce`. `azp` must equal the client ID when present or when there are several audiences.
+6. The unique ID is `oidc:` plus the SHA-256 of issuer, client ID, and subject. A verified email that matches a password entry aborts as already configured.
+
+The entry stores `auth_method: sso_pkce`, the issuer, the subject, and the tokens, plus the email only when the ID token marks it verified. Token refresh and persistence are the same as for password entries. Reauthentication repeats the sign-in, requires the same issuer, subject, and unique ID, and rechecks the live entry before it saves tokens. Reconfigure is unavailable for these entries and aborts before any Halo request. Diagnostics redact the subject.
 
 ### Token persistence
 
