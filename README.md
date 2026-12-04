@@ -87,9 +87,9 @@ Halo's web sign-in sends its result only to the Halo mobile app, at a `haloapp:/
 1. Choose **Sign in with Apple or another browser sign-in (experimental)**.
 2. Open the Halo sign-in page that Home Assistant shows. Use a computer, not a phone that has the Halo app, because the app would take the address.
 3. In the new tab, open the browser's developer tools, then sign in.
-4. Copy the `haloapp://callback?code=...` address that the browser fails to open, and paste it into Home Assistant within a few minutes.
+4. If the browser asks to open an app, click **Cancel**. Copy the `haloapp://callback?code=...` address that the browser fails to open from the **Console** tab, and paste it into Home Assistant within a few minutes.
 
-Home Assistant redeems the code once and verifies Halo's signed ID token before it saves anything. It stores the tokens, Halo's account identifier from the ID token, and the email only when Halo marks it verified. The credentials you sign in with never reach Home Assistant. Reauthentication repeats these steps and accepts only the saved account. **Reconfigure** is not available for these integrations. This sign-in method has not yet been tested against a live Halo account, and neither have physical controls on an account added this way.
+Home Assistant redeems the code once and verifies Halo's signed ID token before it saves anything. It stores the tokens, Halo's account identifier from the ID token, and the email only when Halo marks it verified. The credentials you sign in with never reach Home Assistant. Reauthentication repeats these steps and accepts only the saved account. **Reconfigure** is not available for these integrations. A community tester has verified this method live in Brave on a two-collar Sign in with Apple account, including telemetry, token refresh past 24 hours, and Home Assistant restarts. Opt-in physical controls on an account added this way have not been tested live.
 
 ### Confirm it is working
 
