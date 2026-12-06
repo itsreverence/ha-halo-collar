@@ -36,8 +36,10 @@ from custom_components.halo_collar.control_status import (
     control_status_reason,
     enabled_control_actions,
 )
+from custom_components.halo_collar.helpers import REDACT_KEYS, REDACTED, redact
 from custom_components.halo_collar.recall import RecallReason, classify_recall
 from scripts import check_control_mutants
+from tests import test_control_interleavings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INTEGRATION_ROOT = REPO_ROOT / "custom_components" / "halo_collar"
@@ -343,3 +345,132 @@ def test_control_mutant_tiers_within_cap_and_match_ci_and_not_stale() -> None:
         f"CI control-mutants tiers {ci_tiers!r} do not match scripts/check_control_mutants.py "
         f"TIERS {set(tiers)!r}"
     )
+
+
+def test_control_reasons_tracked_by_interleaving_model() -> None:
+    """Force any new ControlReason blocker to be modeled in test_control_interleavings.py."""
+    modeled_reasons: dict[ControlReason, str] = {
+        ControlReason.MAPPING_UNAVAILABLE: "collar_rebound",
+        ControlReason.REPORT_STALE: "telemetry_stale",
+        ControlReason.FENCE_SYNC_UNKNOWN: "fences_unsynced",
+        ControlReason.FENCES_NOT_SYNCHRONIZED: "fences_unsynced",
+        ControlReason.WALK_UNKNOWN: "walk_unknown",
+        ControlReason.WALK_ACTIVE: "walk_active",
+        ControlReason.ENTITLEMENT_UNCONFIRMED: "entitlement_lost",
+        ControlReason.COOLDOWN: "cooldown_elapsed",
+    }
+    exempt_reasons = frozenset(
+        {
+            ControlReason.READY,
+            ControlReason.DISABLED,
+            ControlReason.CLOUD_UNAVAILABLE,
+            ControlReason.REPORT_UNKNOWN,
+            ControlReason.FENCE_MODE_UNKNOWN,
+        }
+    )
+    all_reasons = set(ControlReason)
+    accounted = set(modeled_reasons) | exempt_reasons
+    unaccounted = all_reasons - accounted
+    assert not unaccounted, (
+        f"New ControlReason(s) {[r.value for r in unaccounted]} are not modeled in "
+        "tests/test_control_interleavings.py; add an ENV_ACTIONS event, P1 dispatch check, "
+        "and mutant in scripts/check_control_mutants.py"
+    )
+    for reason, env_action in modeled_reasons.items():
+        assert env_action in test_control_interleavings.ENV_ACTIONS, (
+            f"ControlReason.{reason.name} references missing ENV_ACTIONS entry {env_action!r}"
+        )
+
+
+def test_single_word_redact_keys_also_redacted_in_compound_keys() -> None:
+    """Prevent compound-key leaks when a sensitive key is added only to REDACT_KEYS."""
+    # Single-word identifiers in REDACT_KEYS must also trigger word-boundary redaction.
+    compound_checked = (
+        "token",
+        "password",
+        "email",
+        "uuid",
+        "latitude",
+        "longitude",
+        "location",
+        "address",
+        "phone",
+        "imei",
+        "iccid",
+        "ssid",
+    )
+    # Also dynamically check any single-word key in REDACT_KEYS (excluding compound words).
+    single_word_keys = {
+        key
+        for key in REDACT_KEYS
+        if key.isalpha()
+        and key
+        not in {
+            "accesstoken",
+            "refreshtoken",
+            "idtoken",
+            "ssosubject",
+            "codeverifier",
+            "callbackurl",
+            "authorizationcode",
+            "clientsecret",
+            "serialnumber",
+            "lastlocation",
+            "phonenumber",
+            "firstname",
+            "lastname",
+            "userid",
+            "accountid",
+            "deviceid",
+            "petid",
+            "collarid",
+            "reportingcollarid",
+            "currentgeofenceid",
+            "iconurl",
+            "macaddress",
+            "wifiname",
+        }
+    }
+    for key in sorted(set(compound_checked) | single_word_keys):
+        camel = f"collar{key.capitalize()}"
+        snake = f"user_{key}"
+        result = redact({camel: "sensitive", snake: "sensitive"})
+        assert result[camel] == REDACTED, (
+            f"REDACT_KEYS entry {key!r} is not redacted in compound key {camel!r}; "
+            "add it to _SENSITIVE_WORDS or _SENSITIVE_LAST_WORDS in helpers.py"
+        )
+        assert result[snake] == REDACTED, (
+            f"REDACT_KEYS entry {key!r} is not redacted in compound key {snake!r}; "
+            "add it to _SENSITIVE_WORDS or _SENSITIVE_LAST_WORDS in helpers.py"
+        )
+
+
+def test_no_broken_local_markdown_links() -> None:
+    """Keep all relative links across tracked markdown files pointing to existing paths."""
+    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    md_files = [
+        path
+        for path in sorted(REPO_ROOT.rglob("*.md"))
+        if not any(
+            part in {".git", ".venv", ".audit", ".pytest_cache", "node_modules"}
+            for part in path.parts
+        )
+    ]
+    broken: list[str] = []
+    for md in md_files:
+        text = md.read_text(encoding="utf-8")
+        for target in link_re.findall(text):
+            target = target.strip()
+            if (
+                not target
+                or target.startswith(("http://", "https://", "mailto:", "#", "{"))
+                or "://" in target
+            ):
+                continue
+            path_part = target.split("#", 1)[0]
+            if not path_part:
+                continue
+            resolved = (md.parent / path_part).resolve()
+            if not resolved.exists():
+                broken.append(f"{md.relative_to(REPO_ROOT)} -> {target}")
+    assert not broken, f"Broken local markdown links: {broken}"
