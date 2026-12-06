@@ -33,7 +33,7 @@ The integration is **telemetry-only by default**. Each collar has:
 
 The activity labels come from the Halo app. A live response confirmed the field and its integer codes. The label meanings have not been checked against observed behavior yet.
 
-An account-level **Subscription** sensor summarizes subscription limits. Optional physical controls are described under [Options](#options). See [Architecture](docs/ARCHITECTURE.md#platforms) for detailed entity coverage.
+An account-level **Subscription** sensor summarizes subscription limits. Optional physical controls are described under [Options](#options).
 
 ## Requirements
 
@@ -78,7 +78,7 @@ Halo Collar is included in the [HACS default catalog](https://github.com/hacs/de
 
 The advanced OAuth client fields use the official app's defaults. You can override them during initial setup, or later with **Reconfigure** on the integration entry. The integration saves only values that differ from the defaults. For an existing entry with authentication trouble, follow [Recover authentication](SUPPORT.md#recover-authentication).
 
-Home Assistant stores tokens, expiry, normalized email, and OAuth client settings, but never your password. It refreshes access tokens automatically and prompts for same-account reauthentication when needed. See [Authentication](docs/ARCHITECTURE.md#authentication) for the password-grant flow and persistence details.
+Home Assistant stores tokens, expiry, normalized email, and OAuth client settings, but never your password. It refreshes access tokens automatically and prompts for same-account reauthentication when needed.
 
 ### Browser sign-in (experimental)
 
@@ -118,7 +118,7 @@ Controls require telemetry no older than the shorter of **Collar report age limi
 
 Each opted-in action adds a status sensor under **Diagnostic** on the collar's device page. Check **Enable fences status**, **Disable fences status**, or **Find collar status** for a cached reason such as unknown walk state or cooldown. These sensors stay readable during cloud failures. **Ready to try** means cached data shows no blocker. The action still fetches and validates fresh state and can be rejected.
 
-Changing a control option reloads the integration. Revoked controls and their matching status sensors may remain in the entity registry as unavailable. Revoked controls cannot dispatch commands. See [control troubleshooting](SUPPORT.md#control-missing-unavailable-or-rejected) and the [control transaction design](docs/ARCHITECTURE.md#control-transactions).
+Changing a control option reloads the integration. Revoked controls and their matching status sensors may remain in the entity registry as unavailable. Revoked controls cannot dispatch commands. See [control troubleshooting](SUPPORT.md#control-missing-unavailable-or-rejected) and [SECURITY.md](SECURITY.md#safety-boundary).
 
 ### Recall whistle
 
@@ -177,6 +177,5 @@ See [SUPPORT.md](SUPPORT.md) for support routes, first checks, and sensitive-dat
 - [Support](SUPPORT.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
-- [Architecture](docs/ARCHITECTURE.md)
 - [Release process](docs/RELEASING.md)
 - [MIT License](LICENSE)
