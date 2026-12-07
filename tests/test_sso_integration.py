@@ -469,7 +469,14 @@ async def test_diagnostics_redact_the_sso_subject():
     entry = _sso_entry(**{CONF_EMAIL: "owner@example.com"})
     state = HaloState(pets=[], collars=[], subscription={})
     fake_hass = SimpleNamespace(
-        data={DOMAIN: {entry.entry_id: {"coordinator": SimpleNamespace(data=state)}}}
+        data={
+            DOMAIN: {
+                entry.entry_id: {
+                    "coordinator": SimpleNamespace(data=state),
+                    "fence_outlines": None,
+                }
+            }
+        }
     )
 
     diagnostics = await async_get_config_entry_diagnostics(fake_hass, entry)
