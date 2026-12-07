@@ -3,6 +3,29 @@
     "step": {
       "user": {
         "title": "Halo Collar",
+        "description": "Choose how you sign in to the Halo mobile app. This integration is unofficial and telemetry-only by default.",
+        "menu_options": {
+          "password": "Email and password",
+          "sso_pkce": "Sign in with Apple or another browser sign-in (experimental)"
+        }
+      },
+      "sso_pkce": {
+        "title": "Browser sign-in (experimental)",
+        "description": "Use this when your Halo account has no password, for example with Sign in with Apple. Halo sends the finished sign-in to its mobile app, so you copy one address into Home Assistant by hand. Use a computer, not a phone that has the Halo app.\n\n1. Open the [Halo sign-in page]({authorize_url}). It opens in a new tab.\n2. In that tab, open the browser's developer tools and select **Console**.\n3. Sign in to Halo.\n4. The browser then fails to open an address that starts with `haloapp://callback`. If the browser asks to open an app, click **Cancel** so the error appears on the **Console** tab. Copy that whole address from the console message. If the console shows nothing, copy it from the **Location** header of the last request on the **Network** tab.\n5. Paste the address below within a few minutes. Each sign-in page works once.\n\nHome Assistant never sees the credentials you sign in with.",
+        "data": {
+          "callback_url": "Callback address",
+          "name": "Name"
+        }
+      },
+      "reauth_sso_pkce": {
+        "title": "Re-authenticate Halo Collar",
+        "description": "Your Halo session expired. Sign in again with the Halo account saved for this integration. Use a computer, not a phone that has the Halo app.\n\n1. Open the [Halo sign-in page]({authorize_url}). It opens in a new tab.\n2. In that tab, open the browser's developer tools and select **Console**.\n3. Sign in to Halo.\n4. The browser then fails to open an address that starts with `haloapp://callback`. If the browser asks to open an app, click **Cancel** so the error appears on the **Console** tab. Copy that whole address from the console message. If the console shows nothing, copy it from the **Location** header of the last request on the **Network** tab.\n5. Paste the address below within a few minutes. Each sign-in page works once.\n\nTo use a different Halo account, add a separate Halo Collar integration.",
+        "data": {
+          "callback_url": "Callback address"
+        }
+      },
+      "password": {
+        "title": "Halo Collar",
         "description": "Sign in with the email and password you use in the Halo mobile app. This integration is telemetry-only by default and unofficial. The advanced OAuth client fields can be left at their defaults.",
         "data": {
           "email": "Email",
@@ -34,7 +57,13 @@
     "error": {
       "invalid_auth": "Invalid email or password.",
       "cannot_connect": "Could not reach the Halo service. Please try again.",
-      "account_mismatch": "Use the email saved for this integration. To use a different Halo account, add a separate integration."
+      "account_mismatch": "Use the email saved for this integration. To use a different Halo account, add a separate integration.",
+      "invalid_callback": "Paste the whole address that starts with haloapp://callback, from the sign-in page shown here.",
+      "callback_state_mismatch": "That address belongs to an older sign-in page. Open the sign-in page shown here, sign in, and paste the new address.",
+      "sso_denied": "Halo did not finish the sign-in. Open the sign-in page shown here and try again.",
+      "sso_code_rejected": "Halo did not accept the sign-in. Its code works once and expires within minutes. Open the new sign-in page shown here and try again.",
+      "sso_identity_invalid": "Halo's sign-in answer failed verification, so nothing was saved. Check that the Home Assistant clock is correct, then open the new sign-in page shown here and try again.",
+      "sso_account_mismatch": "You signed in to a different Halo account. Sign in with the account saved for this integration, or add a separate Halo Collar integration for the other account."
     },
     "abort": {
       "already_configured": "This Halo account is already configured.",

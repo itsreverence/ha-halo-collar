@@ -33,12 +33,12 @@ The integration is **telemetry-only by default**. Each collar has:
 
 The activity labels come from the Halo app. A live response confirmed the field and its integer codes. The label meanings have not been checked against observed behavior yet.
 
-An account-level **Subscription** sensor summarizes subscription limits. Optional physical controls are described under [Options](#options). See [Architecture](docs/ARCHITECTURE.md#platforms) for detailed entity coverage.
+An account-level **Subscription** sensor summarizes subscription limits. Optional physical controls are described under [Options](#options).
 
 ## Requirements
 
 - Home Assistant 2024.12 or newer.
-- A Halo account with an active Pack Membership Plan and at least one paired collar (the same email/password you use in the Halo mobile app).
+- A Halo account with an active Pack Membership Plan and at least one paired collar (the same account you use in the Halo mobile app).
 
 ## Installation
 
@@ -73,12 +73,23 @@ Halo Collar is included in the [HACS default catalog](https://github.com/hacs/de
 
 1. Go to **Settings → Devices & Services → Add Integration**.
 2. Search for **Halo Collar**.
-3. Enter the **email** and **password** for your Halo account.
+3. Choose **Email and password**, then enter the **email** and **password** for your Halo account. If your account has no password, for example because it uses Sign in with Apple, follow [Browser sign-in](#browser-sign-in-experimental) instead.
 4. Submit. The integration signs in, discovers your collars, and creates the entities.
 
 The advanced OAuth client fields use the official app's defaults. You can override them during initial setup, or later with **Reconfigure** on the integration entry. The integration saves only values that differ from the defaults. For an existing entry with authentication trouble, follow [Recover authentication](SUPPORT.md#recover-authentication).
 
-Home Assistant stores tokens, expiry, normalized email, and OAuth client settings, but never your password. It refreshes access tokens automatically and prompts for same-account reauthentication when needed. See [Authentication](docs/ARCHITECTURE.md#authentication) for the password-grant flow and persistence details.
+Home Assistant stores tokens, expiry, normalized email, and OAuth client settings, but never your password. It refreshes access tokens automatically and prompts for same-account reauthentication when needed.
+
+### Browser sign-in (experimental)
+
+Halo's web sign-in sends its result only to the Halo mobile app, at a `haloapp://callback` address. Home Assistant cannot receive that address, so you copy it from your browser by hand.
+
+1. Choose **Sign in with Apple or another browser sign-in (experimental)**.
+2. Open the Halo sign-in page that Home Assistant shows. Use a computer, not a phone that has the Halo app, because the app would take the address.
+3. In the new tab, open the browser's developer tools, then sign in.
+4. If the browser asks to open an app, click **Cancel**. Copy the `haloapp://callback?code=...` address that the browser fails to open from the **Console** tab, and paste it into Home Assistant within a few minutes.
+
+Home Assistant redeems the code once and verifies Halo's signed ID token before it saves anything. It stores the tokens, Halo's account identifier from the ID token, and the email only when Halo marks it verified. The credentials you sign in with never reach Home Assistant. Reauthentication repeats these steps and accepts only the saved account. **Reconfigure** is not available for these integrations. A community tester has verified this method live in Brave on a two-collar Sign in with Apple account, including telemetry, token refresh past 24 hours, and Home Assistant restarts. Opt-in physical controls on an account added this way have not been tested live.
 
 ### Confirm it is working
 
@@ -108,7 +119,7 @@ Controls require telemetry no older than the shorter of **Collar report age limi
 
 Each opted-in action adds a status sensor under **Diagnostic** on the collar's device page. Check **Enable fences status**, **Disable fences status**, or **Find collar status** for a cached reason such as unknown walk state or cooldown. These sensors stay readable during cloud failures. **Ready to try** means cached data shows no blocker. The action still fetches and validates fresh state and can be rejected.
 
-Changing a control option reloads the integration. Revoked controls and their matching status sensors may remain in the entity registry as unavailable. Revoked controls cannot dispatch commands. See [control troubleshooting](SUPPORT.md#control-missing-unavailable-or-rejected) and the [control transaction design](docs/ARCHITECTURE.md#control-transactions).
+Changing a control option reloads the integration. Revoked controls and their matching status sensors may remain in the entity registry as unavailable. Revoked controls cannot dispatch commands. See [control troubleshooting](SUPPORT.md#control-missing-unavailable-or-rejected) and [SECURITY.md](SECURITY.md#safety-boundary).
 
 ### Recall whistle
 
@@ -177,6 +188,5 @@ See [SUPPORT.md](SUPPORT.md) for support routes, first checks, and sensitive-dat
 - [Support](SUPPORT.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
-- [Architecture](docs/ARCHITECTURE.md)
 - [Release process](docs/RELEASING.md)
 - [MIT License](LICENSE)

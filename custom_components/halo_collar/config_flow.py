@@ -14,8 +14,11 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, Tex
 from . import async_request_reload, oauth_client_settings
 from .api import HaloApiClient, HaloApiError, HaloAuthError
 from .const import (
+    AUTH_METHOD_SSO_PKCE,
     CONF_ACCESS_TOKEN,
     CONF_ALLOW_FENCE_DISABLE,
+    CONF_AUTH_METHOD,
+    CONF_CALLBACK_URL,
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
     CONF_CONFIRM_RECALL_REGISTRATION,
@@ -28,6 +31,8 @@ from .const import (
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
+    CONF_SSO_ISSUER,
+    CONF_SSO_SUBJECT,
     CONF_STALE_AFTER,
     DEFAULT_ALLOW_FENCE_DISABLE,
     DEFAULT_API_BASE,
@@ -48,6 +53,16 @@ from .const import (
     MIN_STALE_AFTER_SECONDS,
 )
 from .controls import HaloControlError, live_runtime_check
+from .oidc import (
+    REDIRECT_URI,
+    AuthorizationRequest,
+    HaloOidcError,
+    VerifiedOidcIdentity,
+    create_authorization_request,
+    parse_callback_url,
+    sso_unique_id,
+    verify_id_token,
+)
 from .recall import Registered, registration_state_name
 from .recall_runtime import recall_owner_for
 
@@ -92,8 +107,30 @@ def _reauth_context(entry: config_entries.ConfigEntry) -> tuple[str, str | None,
     return (email, unique_id, *oauth_client_settings(entry.data))
 
 
+def _sso_reauth_context(entry: config_entries.ConfigEntry) -> tuple[str, str, str, str, str] | None:
+    issuer = entry.data.get(CONF_SSO_ISSUER)
+    subject = entry.data.get(CONF_SSO_SUBJECT)
+    client_id, client_secret = oauth_client_settings(entry.data)
+    if (
+        entry.data.get(CONF_AUTH_METHOD) != AUTH_METHOD_SSO_PKCE
+        or not isinstance(issuer, str)
+        or not isinstance(subject, str)
+        or not subject
+        or entry.unique_id != sso_unique_id(issuer, client_id, subject)
+    ):
+        return None
+    return (
+        issuer,
+        subject,
+        entry.unique_id,
+        client_id,
+        client_secret,
+    )
+
+
 class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    _sso_request: AuthorizationRequest | None = None
 
     @staticmethod
     @callback
@@ -121,6 +158,9 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
+        return self.async_show_menu(step_id="user", menu_options=["password", "sso_pkce"])
+
+    async def async_step_password(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_EMAIL].strip().lower())
@@ -136,7 +176,7 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title=title, data=data)
 
         return self.async_show_form(
-            step_id="user",
+            step_id="password",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_EMAIL): str,
@@ -149,8 +189,141 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_sso_pkce(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                identity, tokens = await self._async_sso_sign_in(
+                    user_input[CONF_CALLBACK_URL], DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET
+                )
+            except HaloOidcError as err:
+                errors["base"] = err.reason
+            else:
+                await self.async_set_unique_id(identity.unique_id)
+                self._abort_if_unique_id_configured()
+                email = identity.verified_email
+                if email is not None and self._has_password_entry(email):
+                    return self.async_abort(reason="already_configured")
+                data = {
+                    CONF_AUTH_METHOD: AUTH_METHOD_SSO_PKCE,
+                    CONF_SSO_ISSUER: identity.issuer,
+                    CONF_SSO_SUBJECT: identity.subject,
+                    **tokens,
+                }
+                if email is not None:
+                    data[CONF_EMAIL] = email
+                title = user_input.get(CONF_NAME) or "Halo Collar"
+                return self.async_create_entry(title=title, data=data)
+
+        return self._show_sso_form(
+            "sso_pkce",
+            DEFAULT_CLIENT_ID,
+            errors,
+            {vol.Optional(CONF_NAME, default="Halo Collar"): str},
+        )
+
+    def _has_password_entry(self, email: str) -> bool:
+        return any(
+            isinstance(saved, str) and saved.strip().lower() == email
+            for entry in self._async_current_entries(include_ignore=False)
+            if entry.data.get(CONF_AUTH_METHOD) != AUTH_METHOD_SSO_PKCE
+            for saved in (entry.unique_id, entry.data.get(CONF_EMAIL))
+        )
+
+    def _show_sso_form(
+        self,
+        step_id: str,
+        client_id: str,
+        errors: dict[str, str],
+        extra_fields: dict[Any, Any],
+    ):
+        if self._sso_request is None:
+            self._sso_request = create_authorization_request(
+                auth_base=DEFAULT_AUTH_BASE, client_id=client_id, scope=DEFAULT_TOKEN_SCOPE
+            )
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema({vol.Required(CONF_CALLBACK_URL): str, **extra_fields}),
+            errors=errors,
+            description_placeholders={"authorize_url": self._sso_request.authorize_url},
+        )
+
+    async def _async_sso_sign_in(
+        self, callback_url: str, client_id: str, client_secret: str
+    ) -> tuple[VerifiedOidcIdentity, dict[str, Any]]:
+        """Redeem one pasted callback and verify who signed in. Raises HaloOidcError."""
+        request = self._sso_request
+        if request is None:
+            raise HaloOidcError("callback_state_mismatch")
+        code = parse_callback_url(callback_url, request)
+        # Each sign-in page is redeemed at most once. The next form shows a new page.
+        self._sso_request = None
+        client = _client(self.hass, client_id, client_secret)
+        try:
+            id_token = await client.async_exchange_authorization_code(
+                code, redirect_uri=REDIRECT_URI, code_verifier=request.code_verifier
+            )
+            jwks = await client.async_fetch_oidc_jwks()
+        except HaloAuthError:
+            raise HaloOidcError("sso_code_rejected") from None
+        except HaloApiError:
+            raise HaloOidcError("cannot_connect") from None
+        identity = verify_id_token(
+            id_token,
+            jwks=jwks,
+            client_id=client_id,
+            expected_nonce=request.nonce,
+            issuer=DEFAULT_AUTH_BASE,
+        )
+        snapshot = client.token_snapshot
+        return identity, {
+            CONF_ACCESS_TOKEN: snapshot["access_token"],
+            CONF_REFRESH_TOKEN: snapshot["refresh_token"],
+            CONF_EXPIRES_AT: snapshot["expires_at"],
+        }
+
     async def async_step_reauth(self, entry_data: Mapping[str, Any]):
+        if entry_data.get(CONF_AUTH_METHOD) == AUTH_METHOD_SSO_PKCE:
+            return await self.async_step_reauth_sso_pkce()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_sso_pkce(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if entry is None or (account := _sso_reauth_context(entry)) is None:
+            return self.async_abort(
+                reason="reauth_account_unavailable",
+                description_placeholders={"recovery_url": _ACCOUNT_RECOVERY_URL},
+            )
+        issuer, subject, unique_id, client_id, client_secret = account
+        if user_input is not None:
+            try:
+                identity, tokens = await self._async_sso_sign_in(
+                    user_input[CONF_CALLBACK_URL], client_id, client_secret
+                )
+            except HaloOidcError as err:
+                errors["base"] = err.reason
+            else:
+                if (identity.issuer, identity.subject, identity.unique_id) != (
+                    issuer,
+                    subject,
+                    unique_id,
+                ):
+                    errors["base"] = "sso_account_mismatch"
+                else:
+                    current = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+                    if current is None or _sso_reauth_context(current) != account:
+                        return self.async_abort(
+                            reason="reauth_entry_changed",
+                            description_placeholders={"recovery_url": _ACCOUNT_RECOVERY_URL},
+                        )
+                    self.hass.config_entries.async_update_entry(
+                        current, data={**current.data, **tokens}
+                    )
+                    async_request_reload(self.hass, current)
+                    return self.async_abort(reason="reauth_successful")
+
+        return self._show_sso_form("reauth_sso_pkce", client_id, errors, {})
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None):
         return await self._async_step_saved_account(user_input)
