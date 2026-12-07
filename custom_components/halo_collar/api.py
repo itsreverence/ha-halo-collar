@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from .fences import MAX_FENCES, FenceFailure, fence_feature_collection
+
 if TYPE_CHECKING:
     from uuid import UUID
 
@@ -26,6 +28,7 @@ TOKEN_REFRESH_SKEW_SECONDS = 60
 REQUEST_TIMEOUT_SECONDS = 30
 OPTIONAL_SERVER_TIME_TIMEOUT_SECONDS = 5
 OPTIONAL_WALK_HISTORY_TIMEOUT_SECONDS = 5
+OPTIONAL_GEOFENCES_TIMEOUT_SECONDS = 5
 RECALL_WINDOW_TIMEOUT_SECONDS = 5
 # Halo's discovery document and key set are each a few kilobytes.
 OIDC_DOCUMENT_MAX_BYTES = 64 * 1024
@@ -414,6 +417,23 @@ class HaloApiClient:
             walk_history_status=walk_history_status,
             server_time_monotonic=server_time_requested_at if has_server_time else None,
         )
+
+    async def async_fetch_geofences(self) -> dict[str, Any] | FenceFailure:
+        """Read fence outlines as GeoJSON. Only an auth failure raises."""
+        try:
+            async with asyncio.timeout(OPTIONAL_GEOFENCES_TIMEOUT_SECONDS):
+                # Verified on a live account. One page holds every fence the parser keeps.
+                payload = await self.async_get(f"/geo-fence/my?page=1&pageSize={MAX_FENCES}")
+        except HaloAuthError:
+            raise
+        except (TimeoutError, HaloApiError):
+            _LOGGER.warning("Halo fence outlines were unavailable")
+            return "unavailable"
+        feature_collection = fence_feature_collection(payload)
+        if feature_collection is None:
+            _LOGGER.warning("Halo fence outlines response had an unrecognized shape")
+            return "unexpected_response"
+        return feature_collection
 
     async def async_get_many(self, *paths: str) -> list[Any]:
         return [await self.async_get(path) for path in paths]

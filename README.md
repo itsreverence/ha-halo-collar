@@ -113,6 +113,7 @@ Open **Configure** on the integration under **Settings > Devices & services**.
 | **Allow fences to be disabled (requires fence controls)** | Off. Also requires **Enable fail-safe fence controls**. Adds **Fence mode**, which can disable containment, including through automations. Active or unknown walks block fence-off. |
 | **Enable Find collar sound and light** | Off. Adds **Find collar (sound and light)** to request a sound and light command. It may confuse a pet wearing the collar. It requires fresh exact mapping, subscription entitlement, and no active or unknown walk. Every attempted dispatch starts a 60-second cooldown, including failed or ambiguous outcomes. Provider acceptance does not verify physical execution. |
 | **Enable Recall whistle** | Off. Adds a **Recall whistle** button for each dog that wears a Halo collar. Turning it on first asks you to register Home Assistant with Halo, a permanent account change. See [Recall whistle](#recall-whistle). |
+| **Show fence outlines (experimental)** | Off. Adds a read-only **Fence outlines** diagnostic sensor with your fence shapes as GeoJSON. See [Fence outlines](#fence-outlines-experimental). |
 
 Controls require telemetry no older than the shorter of **Collar report age limit** and 900 seconds. Fence changes require synchronized reported-state confirmation. Commands are sent at most once and are never replayed after an ambiguous result.
 
@@ -152,6 +153,16 @@ One case is silent. While the integration itself is not loaded, for example whil
 If Halo's answer to the registration request is lost, Halo may or may not have added the device. The integration never sends a second registration for that entry, and the status shows **Registration needs recovery**. To start over, remove the Halo Collar integration and add it again. This deletes the local Recall state. The new entry starts with Recall off, and turning it on asks you to register again, which can leave an extra device on your Halo account.
 
 If the status shows **Saved Recall state unreadable**, restart Home Assistant. If it persists, remove and add the integration as above. The integration never treats unreadable state as a fresh start, so it does not register again on its own.
+
+### Fence outlines (experimental)
+
+This option reads your fence shapes so a map card can draw them. It cannot change a fence.
+
+- **Private route.** The integration reads `GET /geo-fence/my`, which Halo does not document. Its response shape was checked against a live account, but Halo can change it without notice. A failed read shows `unavailable` in the sensor's `fetch_status` attribute.
+- **Rare reads.** The integration reads fences at startup, then once an hour, or sooner when a dog's reported current fence changes. A failed read keeps the last good outlines.
+- **GeoJSON.** The **Fence outlines** sensor counts the outlines. Its `geojson` attribute holds an RFC 7946 FeatureCollection with one Polygon per fence zone and `name`, `enabled`, and `zone_type` properties. Halo's zone types are `safe`, `warning`, and `danger`. Above 12 KB, `geojson` is `null` and `geojson_truncated` is `true`. The authenticated `geojson_url`, `/api/halo_collar/<entry_id>/fences.geojson`, serves the full file at any size.
+- **Privacy.** The recorder never stores `geojson`, and diagnostics report only counts. Anyone who can see the sensor can see where your fences are.
+- **Offline collars.** The sensor reads no collar telemetry, so it stays available while a collar is offline and **Current fence** reads unknown.
 
 ## Safety and limitations
 

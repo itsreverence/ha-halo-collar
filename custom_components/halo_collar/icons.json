@@ -51,6 +51,9 @@
       "fence_configuration": {
         "default": "mdi:fence"
       },
+      "fence_outlines": {
+        "default": "mdi:vector-polygon"
+      },
       "average_connectivity": {
         "default": "mdi:signal-variant"
       },

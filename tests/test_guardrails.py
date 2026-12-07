@@ -416,6 +416,8 @@ def test_single_word_redact_keys_also_redacted_in_compound_keys() -> None:
             "clientsecret",
             "serialnumber",
             "lastlocation",
+            "locationpoints",
+            "geofencestodisplay",
             "phonenumber",
             "firstname",
             "lastname",
@@ -427,6 +429,7 @@ def test_single_word_redact_keys_also_redacted_in_compound_keys() -> None:
             "reportingcollarid",
             "currentgeofenceid",
             "iconurl",
+            "thumbnailurl",
             "macaddress",
             "wifiname",
         }
