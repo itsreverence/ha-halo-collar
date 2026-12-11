@@ -5,16 +5,31 @@
         "title": "Halo Collar",
         "description": "Choose how you sign in to the Halo mobile app. This integration is unofficial and telemetry-only by default.",
         "menu_options": {
-          "password": "Email and password",
-          "sso_pkce": "Sign in with Apple or another browser sign-in (experimental)"
+          "sso_pkce": "Browser sign-in (recommended)",
+          "password": "Email and password (legacy)"
         }
       },
       "sso_pkce": {
-        "title": "Browser sign-in (experimental)",
-        "description": "Use this when your Halo account has no password, for example with Sign in with Apple. Halo sends the finished sign-in to its mobile app, so you copy one address into Home Assistant by hand. Use a computer, not a phone that has the Halo app.\n\n1. Open the [Halo sign-in page]({authorize_url}). It opens in a new tab.\n2. In that tab, open the browser's developer tools and select **Console**.\n3. Sign in to Halo.\n4. The browser then fails to open an address that starts with `haloapp://callback`. If the browser asks to open an app, click **Cancel** so the error appears on the **Console** tab. Copy that whole address from the console message. If the console shows nothing, copy it from the **Location** header of the last request on the **Network** tab.\n5. Paste the address below within a few minutes. Each sign-in page works once.\n\nHome Assistant never sees the credentials you sign in with.",
+        "title": "Browser sign-in",
+        "description": "Recommended for all Halo accounts, including email and password accounts (Halo now requires a CAPTCHA for direct sign-in) and Sign in with Apple or other browser sign-ins. Halo sends the finished sign-in to its mobile app, so you copy one address into Home Assistant by hand. Use a computer, not a phone that has the Halo app.\n\n1. Open the [Halo sign-in page]({authorize_url}). It opens in a new tab.\n2. In that tab, open the browser's developer tools and select **Console**.\n3. Sign in to Halo.\n4. The browser then fails to open an address that starts with `haloapp://callback`. If the browser asks to open an app, click **Cancel** so the error appears on the **Console** tab. Copy that whole address from the console message. If the console shows nothing, copy it from the **Location** header of the last request on the **Network** tab.\n5. Paste the address below within a few minutes. Each sign-in page works once.\n\nHome Assistant never sees the credentials you sign in with.",
         "data": {
           "callback_url": "Callback address",
           "name": "Name"
+        }
+      },
+      "reauth": {
+        "title": "Re-authenticate Halo Collar",
+        "description": "Your Halo session expired. Choose how to sign in again with the same saved Halo account. Halo now requires a CAPTCHA for direct email and password sign-in on most accounts.",
+        "menu_options": {
+          "reauth_browser": "Browser sign-in (recommended)",
+          "reauth_confirm": "Email and password (legacy)"
+        }
+      },
+      "reauth_browser": {
+        "title": "Re-authenticate Halo Collar",
+        "description": "Your Halo session expired. Sign in again with the same Halo account saved for this integration; Halo must verify the same email address saved here. Use a computer, not a phone that has the Halo app.\n\n1. Open the [Halo sign-in page]({authorize_url}). It opens in a new tab.\n2. In that tab, open the browser's developer tools and select **Console**.\n3. Sign in to Halo.\n4. The browser then fails to open an address that starts with `haloapp://callback`. If the browser asks to open an app, click **Cancel** so the error appears on the **Console** tab. Copy that whole address from the console message. If the console shows nothing, copy it from the **Location** header of the last request on the **Network** tab.\n5. Paste the address below within a few minutes. Each sign-in page works once.\n\nTo use a different Halo account, add a separate Halo Collar integration.",
+        "data": {
+          "callback_url": "Callback address"
         }
       },
       "reauth_sso_pkce": {
@@ -25,8 +40,8 @@
         }
       },
       "password": {
-        "title": "Halo Collar",
-        "description": "Sign in with the email and password you use in the Halo mobile app. This integration is telemetry-only by default and unofficial. The advanced OAuth client fields can be left at their defaults.",
+        "title": "Email and password (legacy)",
+        "description": "Halo now requires a CAPTCHA on direct email and password sign-in for most accounts. If sign-in fails with a CAPTCHA error, go back and use **Browser sign-in** instead. This integration is telemetry-only by default and unofficial. The advanced OAuth client fields can be left at their defaults.",
         "data": {
           "email": "Email",
           "password": "Password",
@@ -37,7 +52,7 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate Halo Collar",
-        "description": "Your Halo session expired or your password changed. Sign in with the same saved Halo account. To use a different account, add a separate Halo Collar integration.",
+        "description": "Your Halo session expired or your password changed. Sign in with the same saved Halo account. Halo now requires a CAPTCHA on direct password sign-in for most accounts; if it fails, go back and use **Browser sign-in** instead. To use a different account, add a separate Halo Collar integration.",
         "data": {
           "email": "Email",
           "password": "Password"
@@ -55,6 +70,7 @@
       }
     },
     "error": {
+      "captcha_required": "Halo now requires a CAPTCHA for direct email and password sign-in. Go back and use Browser sign-in instead.",
       "invalid_auth": "Invalid email or password.",
       "cannot_connect": "Could not reach the Halo service. Please try again.",
       "account_mismatch": "Use the email saved for this integration. To use a different Halo account, add a separate integration.",

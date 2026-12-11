@@ -19,7 +19,11 @@ from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers import config_validation as cv
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.halo_collar.api import HaloApiError, HaloAuthError
+from custom_components.halo_collar.api import (
+    HaloApiError,
+    HaloAuthError,
+    HaloCaptchaRequiredError,
+)
 from custom_components.halo_collar.config_flow import HaloCollarConfigFlow
 from custom_components.halo_collar.const import (
     CONF_ACCESS_TOKEN,
@@ -106,11 +110,25 @@ RECOVERY_PLACEHOLDERS = {
 
 
 async def _start_saved_account_flow(hass, entry, source):
-    return await hass.config_entries.flow.async_init(
+    result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": source, "entry_id": entry.entry_id},
         data=entry.data if source == config_entries.SOURCE_REAUTH else None,
     )
+    if source == config_entries.SOURCE_REAUTH and result["type"] is FlowResultType.MENU:
+        assert result["step_id"] == "reauth"
+        assert result["menu_options"] == ["reauth_browser", "reauth_confirm"]
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "reauth_confirm"}
+        )
+    return result
+
+
+def _suggested_values(result):
+    return {
+        key.schema: (key.description or {}).get("suggested_value")
+        for key in result["data_schema"].schema
+    }
 
 
 def _suggested_oauth(result):
@@ -127,7 +145,7 @@ async def _start_user_flow(hass):
         context={"source": config_entries.SOURCE_USER},
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["password", "sso_pkce"]
+    assert result["menu_options"] == ["sso_pkce", "password"]
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "password"}
     )
@@ -209,21 +227,38 @@ async def test_user_flow_saves_only_custom_oauth_fields(hass, submitted, saved):
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
+        (HaloCaptchaRequiredError("captcha required"), "captcha_required"),
         (HaloAuthError("bad credentials"), "invalid_auth"),
         (HaloApiError("provider unavailable"), "cannot_connect"),
     ],
 )
 async def test_user_flow_classifies_login_failures(hass, error, expected):
     initial = await _start_user_flow(hass)
+    assert all(value is None for value in _suggested_values(initial).values())
+    submitted = _user_input(
+        **{
+            CONF_EMAIL: "typo@example.com",
+            CONF_NAME: "Custom Halo",
+            CONF_CLIENT_ID: "custom-client",
+            CONF_CLIENT_SECRET: "custom-secret",
+        }
+    )
     with patch(
         "custom_components.halo_collar.config_flow._client",
         return_value=_client(error=error),
     ):
-        result = await hass.config_entries.flow.async_configure(initial["flow_id"], _user_input())
+        result = await hass.config_entries.flow.async_configure(initial["flow_id"], submitted)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "password"
     assert result["errors"] == {"base": expected}
+    assert _suggested_values(result) == {
+        CONF_EMAIL: "typo@example.com",
+        CONF_PASSWORD: None,
+        CONF_NAME: "Custom Halo",
+        CONF_CLIENT_ID: "custom-client",
+        CONF_CLIENT_SECRET: "custom-secret",
+    }
     password_field = convert(
         result["data_schema"].schema[CONF_PASSWORD], custom_serializer=cv.custom_serializer
     )
@@ -247,6 +282,7 @@ async def test_user_flow_aborts_duplicate_normalized_email_before_login(hass):
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
+        (HaloCaptchaRequiredError("captcha required"), "captcha_required"),
         (HaloAuthError("bad credentials"), "invalid_auth"),
         (HaloApiError("provider unavailable"), "cannot_connect"),
     ],
@@ -416,6 +452,12 @@ async def test_reauth_normalized_same_account_preserves_identity_and_control_opt
         context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
         data=entry.data,
     )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reauth"
+    assert result["menu_options"] == ["reauth_browser", "reauth_confirm"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "reauth_confirm"}
+    )
 
     password_field = convert(
         result["data_schema"].schema[CONF_PASSWORD], custom_serializer=cv.custom_serializer
@@ -486,20 +528,34 @@ async def test_saved_account_flow_aborts_unusable_saved_identity_before_login(ha
 
 
 @pytest.mark.parametrize(
-    ("source", "step"),
+    ("source", "step", "step_input"),
     [
-        (config_entries.SOURCE_REAUTH, "async_step_reauth_confirm"),
-        (config_entries.SOURCE_RECONFIGURE, "async_step_reconfigure"),
+        (config_entries.SOURCE_REAUTH, "async_step_reauth", {CONF_EMAIL: "owner@example.com"}),
+        (
+            config_entries.SOURCE_REAUTH,
+            "async_step_reauth_browser",
+            {"callback_url": "haloapp://callback?code=c&state=s"},
+        ),
+        (
+            config_entries.SOURCE_REAUTH,
+            "async_step_reauth_confirm",
+            {CONF_EMAIL: "owner@example.com", CONF_PASSWORD: "synthetic-password"},
+        ),
+        (
+            config_entries.SOURCE_RECONFIGURE,
+            "async_step_reconfigure",
+            {CONF_EMAIL: "owner@example.com", CONF_PASSWORD: "synthetic-password"},
+        ),
     ],
 )
-async def test_saved_account_flow_missing_entry_aborts_without_client(hass, source, step):
+async def test_saved_account_flow_missing_entry_aborts_without_client(
+    hass, source, step, step_input
+):
     flow = HaloCollarConfigFlow()
     flow.hass = hass
     flow.context = {"source": source, "entry_id": "removed-entry"}
     with patch("custom_components.halo_collar.config_flow._client") as factory:
-        result = await getattr(flow, step)(
-            {CONF_EMAIL: "owner@example.com", CONF_PASSWORD: "synthetic-password"}
-        )
+        result = await getattr(flow, step)(step_input)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == f"{source}_account_unavailable"
     factory.assert_not_called()
@@ -611,7 +667,10 @@ async def test_reauth_uses_live_effective_oauth_and_preserves_concurrent_updates
     flow = HaloCollarConfigFlow()
     flow.hass = hass
     flow.context = {"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id}
-    assert (await flow.async_step_reauth(entry.data))["type"] is FlowResultType.FORM
+    menu = await flow.async_step_reauth(entry.data)
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["step_id"] == "reauth"
+    assert menu["menu_options"] == ["reauth_browser", "reauth_confirm"]
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_CLIENT_ID: "custom-client", CONF_CLIENT_SECRET: ""}
     )
