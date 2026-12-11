@@ -2119,6 +2119,10 @@ async def test_successful_reauth_reloads_once_without_listener_warning(
                 context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
                 data=entry.data,
             )
+            assert flow["type"] is FlowResultType.MENU
+            flow = await hass.config_entries.flow.async_configure(
+                flow["flow_id"], {"next_step_id": "reauth_confirm"}
+            )
             assert flow["type"] is FlowResultType.FORM
             result = await hass.config_entries.flow.async_configure(
                 flow["flow_id"],
@@ -2168,6 +2172,10 @@ async def test_queued_inventory_controls_and_reauth_share_one_reload(hass, monke
     monkeypatch.setattr(halo_config_flow, "_client", lambda *args: login)
     flow = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id}, data=entry.data
+    )
+    assert flow["type"] is FlowResultType.MENU
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": "reauth_confirm"}
     )
     snapshots = []
 
@@ -2293,6 +2301,10 @@ async def test_reload_during_setup_uses_latest_credentials_and_controls(
                         DOMAIN,
                         context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
                         data=entry.data,
+                    )
+                    assert flow["type"] is FlowResultType.MENU
+                    flow = await hass.config_entries.flow.async_configure(
+                        flow["flow_id"], {"next_step_id": "reauth_confirm"}
                     )
                 hass.config_entries.async_update_entry(
                     entry, options={**entry.options, CONF_ENABLE_FIND_COLLAR: True}
@@ -2579,6 +2591,10 @@ async def test_reauth_retains_new_tokens_when_refresh_is_in_flight(
                 context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
                 data=entry.data,
             )
+            assert result["type"] is FlowResultType.MENU
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {"next_step_id": "reauth_confirm"}
+            )
             assert result["type"] is FlowResultType.FORM
             result = await hass.config_entries.flow.async_configure(
                 result["flow_id"],
@@ -2763,7 +2779,7 @@ async def test_polling_auth_failure_starts_reauth_and_marks_entities_unavailable
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
     assert flows[0]["context"]["entry_id"] == entry.entry_id
-    assert flows[0]["step_id"] == "reauth_confirm"
+    assert flows[0]["step_id"] == "reauth"
     assert entry.state is ConfigEntryState.LOADED
     assert coordinator.last_update_success is False
     assert _state_for_unique_id(hass, "sensor", f"{collar_id}_battery").state == STATE_UNAVAILABLE
@@ -2916,6 +2932,10 @@ async def test_reauth_rotation_preserves_entry_runtime_consistency(
                     DOMAIN,
                     context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
                     data=entry.data,
+                )
+                assert flow["type"] is FlowResultType.MENU
+                flow = await hass.config_entries.flow.async_configure(
+                    flow["flow_id"], {"next_step_id": "reauth_confirm"}
                 )
                 result = await hass.config_entries.flow.async_configure(
                     flow["flow_id"],

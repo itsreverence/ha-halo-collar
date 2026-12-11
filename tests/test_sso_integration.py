@@ -132,6 +132,7 @@ async def _start_sso_flow(hass):
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["sso_pkce", "password"]
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "sso_pkce"}
     )
@@ -487,3 +488,215 @@ async def test_diagnostics_redact_the_sso_subject():
     for key in (CONF_ACCESS_TOKEN, CONF_REFRESH_TOKEN, CONF_EMAIL):
         assert data[key] == REDACTED
     assert SUBJECT not in json.dumps(diagnostics)
+
+
+RECOVERY_PLACEHOLDERS = {
+    "recovery_url": (
+        "https://github.com/itsreverence/ha-halo-collar/blob/main/SUPPORT.md#recover-authentication"
+    )
+}
+
+
+def _password_entry(*, unique_id="owner@example.com", **data) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Halo Collar",
+        unique_id=unique_id,
+        data={
+            CONF_EMAIL: "owner@example.com",
+            CONF_ACCESS_TOKEN: "old-access",
+            CONF_REFRESH_TOKEN: "old-refresh",
+            CONF_EXPIRES_AT: 1.0,
+            CONF_CLIENT_ID: DEFAULT_CLIENT_ID,
+            CONF_CLIENT_SECRET: DEFAULT_CLIENT_SECRET,
+            "unrelated_setting": "preserved",
+            **data,
+        },
+        options={"enable_fence_controls": True},
+    )
+
+
+async def _start_legacy_browser_reauth(hass, entry):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reauth"
+    assert result["menu_options"] == ["reauth_browser", "reauth_confirm"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "reauth_browser"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_browser"
+    return result
+
+
+@pytest.mark.parametrize(
+    ("extra_data", "unique_id", "expected_oauth", "expected_client"),
+    [
+        (
+            {},
+            "owner@example.com",
+            {},
+            (DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET),
+        ),
+        (
+            {CONF_EMAIL: " Owner@Example.COM "},
+            None,
+            {},
+            (DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET),
+        ),
+        (
+            {CONF_CLIENT_ID: "custom-client", CONF_CLIENT_SECRET: DEFAULT_CLIENT_SECRET},
+            "owner@example.com",
+            {CONF_CLIENT_ID: "custom-client"},
+            ("custom-client", DEFAULT_CLIENT_SECRET),
+        ),
+    ],
+    ids=["default-oauth-stripped", "padded-email-no-uid", "custom-client-preserved"],
+)
+async def test_legacy_password_entry_reauth_browser_updates_tokens_and_preserves_identity(
+    hass, signing_key, extra_data, unique_id, expected_oauth, expected_client
+):
+    entry = _password_entry(unique_id=unique_id, **extra_data)
+    entry.add_to_hass(hass)
+    expected_email = entry.data[CONF_EMAIL]
+    form = await _start_legacy_browser_reauth(hass, entry)
+    page = _page(form)
+    assert page["client_id"] == expected_client[0]
+    client = _client(signing_key, page, aud=expected_client[0], email=" Owner@Example.com ")
+
+    with (
+        patch("custom_components.halo_collar.config_flow._client", return_value=client) as factory,
+        patch.object(hass.config_entries, "async_reload", return_value=True) as reload_entry,
+    ):
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], _callback(page))
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {
+        CONF_EMAIL: expected_email,
+        **NEW_TOKENS,
+        "unrelated_setting": "preserved",
+        **expected_oauth,
+    }
+    assert CONF_AUTH_METHOD not in entry.data
+    assert CONF_SSO_ISSUER not in entry.data
+    assert CONF_SSO_SUBJECT not in entry.data
+    assert entry.unique_id == unique_id
+    assert entry.options == {"enable_fence_controls": True}
+    factory.assert_called_once_with(hass, *expected_client)
+    reload_entry.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"email": "other@example.com", "email_verified": True},
+        {"email": "owner@example.com", "email_verified": False},
+        {"email": None, "email_verified": True},
+    ],
+    ids=["different-email", "unverified-email", "missing-email"],
+)
+async def test_legacy_reauth_browser_rejects_mismatched_or_unverified_email(
+    hass, signing_key, claims
+):
+    entry = _password_entry()
+    entry.add_to_hass(hass)
+    before = (dict(entry.data), dict(entry.options), entry.unique_id)
+    form = await _start_legacy_browser_reauth(hass, entry)
+    page = _page(form)
+
+    with (
+        patch(
+            "custom_components.halo_collar.config_flow._client",
+            return_value=_client(signing_key, page, **claims),
+        ),
+        patch.object(hass.config_entries, "async_reload") as reload_entry,
+    ):
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], _callback(page))
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_browser"
+    assert result["errors"] == {"base": "sso_account_mismatch"}
+    assert (dict(entry.data), dict(entry.options), entry.unique_id) == before
+    reload_entry.assert_not_called()
+    assert _page(result)["state"] != page["state"]
+
+
+@pytest.mark.parametrize("change", ["remove", "email", "unique_id", "client_id", "client_secret"])
+async def test_legacy_reauth_browser_discards_tokens_if_entry_changes_during_sign_in(
+    hass, signing_key, change
+):
+    entry = _password_entry()
+    entry.add_to_hass(hass)
+    form = await _start_legacy_browser_reauth(hass, entry)
+    page = _page(form)
+    client = _client(signing_key, page)
+    entered = asyncio.Event()
+    resume = asyncio.Event()
+    token = client.async_exchange_authorization_code.return_value
+
+    async def exchange(*args, **kwargs):
+        entered.set()
+        await resume.wait()
+        return token
+
+    client.async_exchange_authorization_code.side_effect = exchange
+    with (
+        patch("custom_components.halo_collar.config_flow._client", return_value=client),
+        patch.object(hass.config_entries, "async_reload") as reload_entry,
+    ):
+        task = asyncio.create_task(
+            hass.config_entries.flow.async_configure(form["flow_id"], _callback(page))
+        )
+        try:
+            async with asyncio.timeout(5):
+                await entered.wait()
+                if change == "remove":
+                    await hass.config_entries.async_remove(entry.entry_id)
+                elif change == "unique_id":
+                    hass.config_entries.async_update_entry(entry, unique_id=None)
+                else:
+                    hass.config_entries.async_update_entry(
+                        entry, data={**entry.data, change: "changed"}
+                    )
+                before = (dict(entry.data), entry.unique_id)
+                resume.set()
+                result = await task
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_entry_changed"
+    assert result["description_placeholders"] == RECOVERY_PLACEHOLDERS
+    assert (dict(entry.data), entry.unique_id) == before
+    reload_entry.assert_not_called()
+
+
+@pytest.mark.parametrize("email", [None, "", "other@example.com"])
+async def test_legacy_reauth_aborts_broken_entry_before_showing_menu(hass, email):
+    entry = _password_entry()
+    entry.add_to_hass(hass)
+    data = {**entry.data, CONF_EMAIL: email}
+    if email is None:
+        del data[CONF_EMAIL]
+    hass.config_entries.async_update_entry(entry, data=data)
+
+    with patch("custom_components.halo_collar.config_flow._client") as factory:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+            data=entry.data,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_account_unavailable"
+    assert result["description_placeholders"] == RECOVERY_PLACEHOLDERS
+    factory.assert_not_called()

@@ -191,6 +191,10 @@ class HaloAuthError(HaloApiError):
     """Raised when Halo authentication (login or token refresh) fails."""
 
 
+class HaloCaptchaRequiredError(HaloAuthError):
+    """Raised when Halo requires a CAPTCHA token for a password sign-in."""
+
+
 class HaloCollarNotFound(HaloApiError):
     """Raised when Halo definitively reports that the target collar was not found."""
 
@@ -830,6 +834,13 @@ class HaloApiClient:
         if response is None:
             raise HaloApiError("Token request completed without a response")
         if response.status >= 400:
+            if isinstance(payload, dict) and payload.get("error_code") == "captcha_token_missing":
+                _LOGGER.warning(
+                    "Halo token request requires a CAPTCHA token: HTTP %s", response.status
+                )
+                raise HaloCaptchaRequiredError(
+                    f"Token request requires CAPTCHA: HTTP {response.status}"
+                )
             _LOGGER.warning("Halo token request rejected: HTTP %s", response.status)
             raise HaloAuthError(f"Token request failed: HTTP {response.status}")
         if not isinstance(payload, dict):

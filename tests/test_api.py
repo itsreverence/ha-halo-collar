@@ -17,6 +17,7 @@ from custom_components.halo_collar.api import (
     HaloApiClient,
     HaloApiError,
     HaloAuthError,
+    HaloCaptchaRequiredError,
     HaloCollarNotFound,
     HaloWriteOutcomeUnknown,
 )
@@ -667,8 +668,70 @@ async def test_login_raises_auth_error_on_bad_credentials():
     session = FakeSession(token_status=400)
     client = _new_client(session)
 
-    with pytest.raises(HaloAuthError):
+    with pytest.raises(HaloAuthError) as excinfo:
         await client.async_login("user@example.com", "wrong", scope="openid")
+
+    assert type(excinfo.value) is HaloAuthError
+
+
+class CaptchaTokenSession(FakeSession):
+    def __init__(self, status: int, payload: object):
+        super().__init__(token_status=status)
+        self._payload = payload
+
+    async def post(self, url, data=None, headers=None, allow_redirects=True):
+        self.post_redirects.append(allow_redirects)
+        self.posts.append((url, data, headers))
+        return FakeResponse(self._token_status, self._payload)
+
+
+@pytest.mark.asyncio
+async def test_login_raises_captcha_required_error_and_logs_without_secrets(caplog):
+    assert issubclass(HaloCaptchaRequiredError, HaloAuthError)
+    session = CaptchaTokenSession(
+        400,
+        {
+            "error": "invalid_grant",
+            "error_code": "captcha_token_missing",
+            "error_description": "PRIVATE_RESPONSE_BODY_SENTINEL",
+        },
+    )
+    client = _new_client(session)
+
+    with caplog.at_level("WARNING", logger="custom_components.halo_collar.api"):
+        with pytest.raises(HaloCaptchaRequiredError, match="CAPTCHA") as excinfo:
+            await client.async_login("user@example.com", "hunter2", scope="openid")
+
+    assert "PRIVATE_RESPONSE_BODY_SENTINEL" not in str(excinfo.value)
+    assert "hunter2" not in str(excinfo.value)
+    assert any(
+        "Halo token request requires a CAPTCHA token: HTTP 400" in record.getMessage()
+        for record in caplog.records
+    )
+    for record in caplog.records:
+        msg = record.getMessage()
+        assert "PRIVATE_RESPONSE_BODY_SENTINEL" not in msg
+        assert "hunter2" not in msg
+        assert "user@example.com" not in msg
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"error": "invalid_grant"},
+        {"error": "invalid_grant", "error_code": "other_error"},
+        ["not-a-dict"],
+    ],
+)
+async def test_login_other_400_errors_raise_plain_auth_error(payload):
+    session = CaptchaTokenSession(400, payload)
+    client = _new_client(session)
+
+    with pytest.raises(HaloAuthError) as excinfo:
+        await client.async_login("user@example.com", "wrong", scope="openid")
+
+    assert type(excinfo.value) is HaloAuthError
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from . import async_request_reload, oauth_client_settings
-from .api import HaloApiClient, HaloApiError, HaloAuthError
+from .api import HaloApiClient, HaloApiError, HaloAuthError, HaloCaptchaRequiredError
 from .const import (
     AUTH_METHOD_SSO_PKCE,
     CONF_ACCESS_TOKEN,
@@ -158,7 +158,7 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
-        return self.async_show_menu(step_id="user", menu_options=["password", "sso_pkce"])
+        return self.async_show_menu(step_id="user", menu_options=["sso_pkce", "password"])
 
     async def async_step_password(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
@@ -167,6 +167,8 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             try:
                 data = await self._async_validate(user_input)
+            except HaloCaptchaRequiredError:
+                errors["base"] = "captcha_required"
             except HaloAuthError:
                 errors["base"] = "invalid_auth"
             except HaloApiError:
@@ -175,17 +177,25 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 title = user_input.get(CONF_NAME) or "Halo Collar"
                 return self.async_create_entry(title=title, data=data)
 
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_EMAIL): str,
+                vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+                vol.Optional(CONF_NAME, default="Halo Collar"): str,
+                vol.Optional(CONF_CLIENT_ID, default=DEFAULT_CLIENT_ID): str,
+                vol.Optional(CONF_CLIENT_SECRET, default=DEFAULT_CLIENT_SECRET): str,
+            }
+        )
+        if user_input is not None:
+            suggested = {
+                key: user_input[key]
+                for key in (CONF_EMAIL, CONF_NAME, CONF_CLIENT_ID, CONF_CLIENT_SECRET)
+                if key in user_input
+            }
+            schema = self.add_suggested_values_to_schema(schema, suggested)
         return self.async_show_form(
             step_id="password",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_EMAIL): str,
-                    vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
-                    vol.Optional(CONF_NAME, default="Halo Collar"): str,
-                    vol.Optional(CONF_CLIENT_ID, default=DEFAULT_CLIENT_ID): str,
-                    vol.Optional(CONF_CLIENT_SECRET, default=DEFAULT_CLIENT_SECRET): str,
-                }
-            ),
+            data_schema=schema,
             errors=errors,
         )
 
@@ -285,7 +295,58 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(self, entry_data: Mapping[str, Any]):
         if entry_data.get(CONF_AUTH_METHOD) == AUTH_METHOD_SSO_PKCE:
             return await self.async_step_reauth_sso_pkce()
-        return await self.async_step_reauth_confirm()
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if entry is None or _reauth_context(entry) is None:
+            return self.async_abort(
+                reason="reauth_account_unavailable",
+                description_placeholders={"recovery_url": _ACCOUNT_RECOVERY_URL},
+            )
+        return self.async_show_menu(
+            step_id="reauth", menu_options=["reauth_browser", "reauth_confirm"]
+        )
+
+    async def async_step_reauth_browser(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if entry is None or (login_context := _reauth_context(entry)) is None:
+            return self.async_abort(
+                reason="reauth_account_unavailable",
+                description_placeholders={"recovery_url": _ACCOUNT_RECOVERY_URL},
+            )
+        saved_email, _, client_id, client_secret = login_context
+        expected_email = saved_email.strip().lower()
+        if user_input is not None:
+            try:
+                identity, tokens = await self._async_sso_sign_in(
+                    user_input[CONF_CALLBACK_URL], client_id, client_secret
+                )
+            except HaloOidcError as err:
+                errors["base"] = err.reason
+            else:
+                if identity.verified_email is None or identity.verified_email != expected_email:
+                    errors["base"] = "sso_account_mismatch"
+                else:
+                    current = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+                    if current is None or _reauth_context(current) != login_context:
+                        return self.async_abort(
+                            reason="reauth_entry_changed",
+                            description_placeholders={"recovery_url": _ACCOUNT_RECOVERY_URL},
+                        )
+                    kept = {
+                        key: value
+                        for key, value in current.data.items()
+                        if key not in _OAUTH_FIELDS
+                    }
+                    oauth = _oauth_overrides(
+                        {CONF_CLIENT_ID: client_id, CONF_CLIENT_SECRET: client_secret}
+                    )
+                    self.hass.config_entries.async_update_entry(
+                        current, data={**kept, **tokens, **oauth}
+                    )
+                    async_request_reload(self.hass, current)
+                    return self.async_abort(reason="reauth_successful")
+
+        return self._show_sso_form("reauth_browser", client_id, errors, {})
 
     async def async_step_reauth_sso_pkce(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
@@ -354,6 +415,8 @@ class HaloCollarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data = await self._async_validate(
                         {CONF_EMAIL: email, CONF_PASSWORD: user_input[CONF_PASSWORD], **oauth}
                     )
+                except HaloCaptchaRequiredError:
+                    errors["base"] = "captcha_required"
                 except HaloAuthError:
                     errors["base"] = "invalid_auth"
                 except HaloApiError:

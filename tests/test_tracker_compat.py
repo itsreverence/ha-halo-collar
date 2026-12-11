@@ -113,7 +113,10 @@ async def test_reauth_account_guard_uses_minimum_ha_flow_api(unique_id):
     )
     flow.context = {"entry_id": entry.entry_id, "source": "reauth"}
 
-    assert (await flow.async_step_reauth(entry.data))["type"] == "form"
+    menu = await flow.async_step_reauth(entry.data)
+    assert menu["type"] == "menu"
+    assert menu["menu_options"] == ["reauth_browser", "reauth_confirm"]
+    assert (await flow.async_step_reauth_confirm())["type"] == "form"
     with patch("custom_components.halo_collar.config_flow._client") as factory:
         result = await flow.async_step_reauth_confirm(
             {"email": "other@example.com", "password": "synthetic-password"}
@@ -174,7 +177,10 @@ async def test_successful_reauth_uses_minimum_public_flow_api(tmp_path, same_cre
     )
     flow.hass = hass
     flow.context = {"entry_id": entry.entry_id, "source": "reauth"}
-    assert (await flow.async_step_reauth(entry.data))["type"] == "form"
+    menu = await flow.async_step_reauth(entry.data)
+    assert menu["type"] == "menu"
+    assert menu["menu_options"] == ["reauth_browser", "reauth_confirm"]
+    assert (await flow.async_step_reauth_confirm())["type"] == "form"
     with patch("custom_components.halo_collar.config_flow._client", return_value=client):
         result = await flow.async_step_reauth_confirm(
             {"email": " Owner@Example.COM ", "password": "synthetic-password"}
